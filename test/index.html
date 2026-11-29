@@ -3956,7 +3956,8 @@ ${window.miniakent802 ? `<div class="ust"><div class="serit"><span id="mkb-nufus
 			bolge.hidden = true;
 			rozetGetir(secilen.handle);
 			// test sayfasında dokunuş yalnız seçer ve takip eder; kart "@ad takipte" yazısından (kullanıcı, 2026-11-17)
-			if (!YENI || kartIste || (T8 && secilen.handle !== karakter)) ac(secilen.handle === karakter ? "kisi" : "sakin");   // 802: başkasına dokununca kartı açılır (kullanıcı, 2026-11-25)
+			// /test/'te de başkasına dokununca kartı açılır (kullanıcı, 2026-11-29: halka testi için "evet yap")
+			if (!YENI || kartIste || secilen.handle !== karakter) ac(secilen.handle === karakter ? "kisi" : "sakin");   // 802: başkasına dokununca kartı açılır (kullanıcı, 2026-11-25)
 			kartIste = false;
 		}
 		// oyunda bir binaya dokunuldu: bina kartı
