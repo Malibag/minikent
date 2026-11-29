@@ -1928,6 +1928,11 @@ body.mk-foto #mk-cerez, body.mk-foto #kontrol, body.mk-foto #yk-ilk, body.mk-fot
 	display: flex; flex-wrap: wrap; gap: 0 10px; padding: 6px 10px; border-radius: 14px; background: var(--krem); border: 2px solid var(--kenar);
 	font: 600 11.5px var(--fb); font-variant-numeric: tabular-nums; }
 #mkb .halka-sayac span { white-space: nowrap; }
+/* hangi renk hangi taraf (kullanıcı, 2026-11-29): yazının önünde oyundaki halkanın renginde küçük halka */
+#mkb .halka-sayac i { display: inline-block; width: 10px; height: 10px; margin: 0 5px 0 1px; vertical-align: -1px; border-radius: 50%;
+	border: 3px solid; box-sizing: border-box; box-shadow: 0 0 0 1px var(--kenar); }
+#mkb .halka-sayac i.s { border-color: #ffcc26; }
+#mkb .halka-sayac i.b { border-color: #ffffff; }
 #mkb .mkb-liste { position: absolute; top: calc(98px + env(safe-area-inset-top, 0px)); z-index: 9; display: flex; flex-direction: column; gap: 4px; max-height: 60vh; overflow-y: auto;
 	padding: 6px; border-radius: 14px; background: var(--krem); border: 2px solid var(--kenar); }
 #mkb .mkb-liste button { text-align: left; border: 0; background: none; padding: 7px 10px; border-radius: 10px; font-weight: 700; font-size: 12px; }
@@ -3979,7 +3984,7 @@ ${window.miniakent802 ? `<div class="ust"><div class="serit"><span id="mkb-nufus
 		const hs = window.miniakentHalkaSayi, hsk = $("mkb-halka");
 		hsk.hidden = !(Array.isArray(hs) && halkaSimdi() < HALKA_GOR_BIT);
 		if (!hsk.hidden) {
-			hsk.innerHTML = `<span>Protestocular: ${sayi(hs[0])}</span><span>Protesto Karşıtları: ${sayi(hs[1])}</span>`;
+			hsk.innerHTML = `<span><i class="s"></i>Protestocular: ${sayi(hs[0])}</span><span><i class="b"></i>Protesto Karşıtları: ${sayi(hs[1])}</span>`;
 			if (T8) hsk.style.left = "58px";   // 802'de sol üstte Favoriler yıldızı var
 			$("mkb-fps").style.top = (hsk.offsetTop + hsk.offsetHeight + 4) + "px";
 		}
@@ -4052,7 +4057,7 @@ ${window.miniakent802 ? `<div class="ust"><div class="serit"><span id="mkb-nufus
 		</script>
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"test/index-test-v202611291538.pck":10324308,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"mainPack":"test/index-test-v202611291538.pck"};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"test/index-test-v202611291555.pck":10325284,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"mainPack":"test/index-test-v202611291555.pck"};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
