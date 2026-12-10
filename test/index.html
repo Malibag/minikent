@@ -4052,11 +4052,12 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		if (!!hud.takip !== takipVar) { takipVar = !!hud.takip; arayuz(); }
 		$("mkb-takip").hidden = !takipVar;
 		kok.classList.toggle("takipli", takipVar);
-		$("mkb-takip-ad").textContent = (hud.takip || "") + " takipte";
-		$("mkb-goz").textContent = hud.kt ? (hud.kt.kam === "goz" ? "Yukarıdan bak" : "Arkadan gör")
-			: hud.luna_dugme || ((hud.js ? hud.js.kam === "goz" : hud.goz) ? "Yukarıdan bak" : "Gözünden gör");
-		// hayvanda zaten arkasından bakılır; test sayfasında kalktı (kullanıcı, 2026-11-17: işlevsiz); jetski sürerken var (2026-11-20)
-		$("mkb-goz").hidden = !!hud.hayvan || (YENI && !hud.js && !hud.luna && !hud.kt);
+		// kamera (kullanıcı, 2026-12-10): şehir kodu (kamera.gd) yazar: satırda şu anki ("mali_bagci arkadan takipte"),
+		// düğmede basınca geçilecek kamera ("Gözünden"); hayvanda ve kapalı mekânda düğme yok
+		const km = hud.kamera;
+		$("mkb-takip-ad").textContent = (hud.takip || "") + (km ? " " + km.kip : "") + " takipte";
+		$("mkb-goz").textContent = km ? km.dugme : "";
+		$("mkb-goz").hidden = !km;
 		jsPano(hud);
 		// Hızlı yürü (kullanıcı, 2026-11-17; kendi karakteri takipteyken): 30 sn 2 kat hız, düğme bar gibi boşalır, 30 sn'de dolar
 		const hz = hud.hizli;
@@ -4119,7 +4120,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		</script>
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"test/index-test-v202612101302.pck":10604152,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"mainPack":"test/index-test-v202612101302.pck"};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"test/index-test-v202612101551.pck":10609748,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"mainPack":"test/index-test-v202612101551.pck"};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
