@@ -957,8 +957,13 @@ try {
 			if (!V8) set(ref(db, "ustalik/" + anahtar(karakter) + "/" + ayGun(miniakentSimdi())), true).catch((e) => console.warn("ustalik", e));
 			// Durum çubukları (kullanıcı, 2026-11-17; scripts/durum.gd): kayıt durum/<uid>; oyun okur ve yazar
 			window.miniakentDurumYaz = (j) => set(ref(db, V8 + "durum/" + uid), JSON.parse(j)).catch((e) => console.warn("durum", e));
-			window.miniakentKatilimYaz = (y, d) => karakter ? set(ref(db, V8 + "katilim/" + anahtar(karakter)),
-				y ? { y: y, b: serverTimestamp(), d: d ? 1 : 0 } : null).catch((e) => console.warn("katilim", e)) : Promise.resolve();
+			window.miniakentKatilimYaz = (y, d, t) => karakter ? set(ref(db, V8 + "katilim/" + anahtar(karakter)),
+				y ? Object.assign({ y: y, b: serverTimestamp(), d: d ? 1 : 0 }, t === 0 || t === 1 ? { t: t } : {}) : null)
+				.catch((e) => console.warn("katilim", e)) : Promise.resolve();
+			// Toplu Kartopu Savaşı (kullanıcı, 2026-12-10; scripts/kartopu_mac.gd): her set bitince kendi sonucu
+			// kartopu_mac/<maç>/<set>/<ad anahtarı> = {i, v, t}; herkes okur (tabela, takım dağıtımı, ilk 3)
+			window.miniakentKtMacYaz = (id, s, o) => karakter ? set(ref(db, V8 + "kartopu_mac/" + id + "/" + s + "/" + anahtar(karakter)),
+				{ i: o.i | 0, v: o.v | 0, t: o.t ? 1 : 0 }).catch((e) => console.warn("kartopu_mac", e)) : Promise.resolve();
 			try { window.miniakentDurumKayit = JSON.stringify((await get(ref(db, V8 + "durum/" + uid))).val() || {}); }
 			catch (e) { console.warn("durum", e); }
 			// Şehir sohbeti (kullanıcı, 2026-11-18; test sayfası, izinli hesap). sehir_sohbet/<id> = {k, h, m (≤120), t}; aynı anahtarla
@@ -2696,6 +2701,8 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 	};
 	// Durum çubukları (kullanıcı, 2026-11-17; scripts/durum.gd): iki uçlu terazi, ortada 0; iyi tarafa yeşil (+50), kötüye kırmızı (−50)
 	const dur = () => (bilgi && bilgi.durum && bilgi.durum.yerler ? bilgi.durum : null);
+	// kar yağarken Boğulmaya git/gönder kapalı (kullanıcı, 2026-12-10: "Kar yaparken çalışmasın"); oyun bilgi.kar'ı yazar
+	const karYagiyor = () => !!(bilgi && bilgi.kar);
 	const isaret = (n) => (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n).toLocaleString("tr-TR", { maximumFractionDigits: 1 });
 	function tbar(ad, sol, sag, v) {
 		v = Math.max(-50, Math.min(50, Math.round(v || 0)));
@@ -2863,7 +2870,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		if (d.aktif) {
 			const a = d.aktif, sur = a.asama === "suruyor";
 			const as = a.asama === "yol" ? "Yolda" : a.asama === "bekliyor" ? `Kalkışı bekliyor · ${a.kalan} sn`
-				: a.asama === "soru" ? "Parkur mu, Serbest mi?" : (a.id === "kartopu" ? "Katılıyor" : `Katılıyor · ${Math.max(1, Math.ceil(a.kalan / 60))} dakika kaldı`);
+				: a.asama === "soru" ? "Parkur mu, Serbest mi?" : (a.id === "kartopu" || a.id === "kartopu_mac" ? "Katılıyor" : `Katılıyor · ${Math.max(1, Math.ceil(a.kalan / 60))} dakika kaldı`);
 			h += `<div class="etk-s"><div class="ad">${esc(adi(a.id))}<small>${as}</small></div>
 				${a.asama === "soru" ? `<button data-jskip="1">Parkur</button><button data-jskip="0">Serbest</button>` : ""}
 				<button data-etkvazgec="1">${sur ? "Çık" : "Vazgeç"}</button></div>`;
@@ -2872,7 +2879,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		h += `<div class="etk-l">${d.yerler.map((y) => `<div class="etk-s"><div class="ad">${esc(y.ad)}<small>${esc(y.alt)}</small></div>
 			<span class="fiyat">${y.ucret ? papel(y.ucret) : "Ücretsiz"}</span>
 			<button data-etk="${y.id}|0" ${kapali || !y.yeter ? "disabled" : ""}>Yürü</button><button class="koyu" data-etk="${y.id}|1" ${kapali || !y.taksi ? "disabled" : ""}>Taksi</button></div>`).join("")}`;
-		h += satir("Boğulmaya git", "Ücretsiz", `<button data-bogul="1" ${iste ? "disabled" : ""}>Git</button>`);
+		h += satir("Boğulmaya git", "Ücretsiz", `<button data-bogul="1" ${iste || karYagiyor() ? "disabled" : ""}>Git</button>`);
 		h += satir("Girlband Ol", "Ücretsiz", `<button data-girlband="1" ${iste ? "disabled" : ""}>Git</button>`);
 		if (karakter && typeof window.miniakentHalkaSec === "function" && halkaSimdi() < HALKA_OY_BIT) {
 			const k = HALKA_LIDER.includes(String(karakter).toLowerCase()) ? " disabled" : "";
@@ -2931,7 +2938,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 			// teşhis (yalnız test sayfası, geçici): ekonomi izni ve oyundan gelen hesap
 			const ekoTeshis = window.miniakentTest ? `<p class="bilgi">Ekonomi: izin ${window.miniakentEkonomi ? "var" : "yok"} · hesap ${bilgi && bilgi.ekonomi ? "var" : "yok"}</p>` : "";
 			return kart({ handle: karakter, meslek: is.meslek, yer: is.yer, ev: ev.adres }, dy, iste) + ekoKutu(bilgi && bilgi.ekonomi, true) + ekoTeshis
-				+ `<div class="ikili"><button class="evet" data-bogul="1" ${iste ? "disabled" : ""}>Boğulmaya git</button></div>`
+				+ `<div class="ikili"><button class="evet" data-bogul="1" ${iste || karYagiyor() ? "disabled" : ""}>Boğulmaya git</button></div>`
 				// "Girlband Ol" (kullanıcı, 2026-11-19): altında, yanlışlıkla basılmasın diye arada boşluk; evde/işte kapalı
 				+ `<div class="ikili" style="margin-top:16px"><button class="evet" data-girlband="1" ${gbKapali(iste) ? "disabled" : ""}>Girlband Ol</button></div>`
 				+ halkaDugme(karakter);
@@ -3012,11 +3019,11 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 			const iste = durumYazi()[1];
 			if (U) return etkinlikUretim(d, adi, iste);
 			// "Girlband Ol" (kullanıcı, 2026-11-19): Boğulmaya git'in altında, yanlışlıkla basılmasın diye arada boşluk
-			let h = `<div class="etk-ust"><button class="kucuk-d" data-bogul="1" ${iste ? "disabled" : ""}>Boğulmaya git</button>
+			let h = `<div class="etk-ust"><button class="kucuk-d" data-bogul="1" ${iste || karYagiyor() ? "disabled" : ""}>Boğulmaya git</button>
 				<button class="kucuk-d" data-girlband="1" ${gbKapali(iste) ? "disabled" : ""}>Girlband Ol</button></div>${halkaDugme(karakter)}`;
 			if (d.aktif) {
 				const a = d.aktif, sur = a.asama === "suruyor";
-				const as = a.asama === "yol" ? "Yolda" : a.asama === "bekliyor" ? `Kalkışı bekliyor · ${a.kalan} sn` : (a.id === "kartopu" ? "Katılıyor" : `Katılıyor · ${Math.max(1, Math.ceil(a.kalan / 60))} dakika kaldı`);
+				const as = a.asama === "yol" ? "Yolda" : a.asama === "bekliyor" ? `Kalkışı bekliyor · ${a.kalan} sn` : (a.id === "kartopu" || a.id === "kartopu_mac" ? "Katılıyor" : `Katılıyor · ${Math.max(1, Math.ceil(a.kalan / 60))} dakika kaldı`);
 				h += `<div class="etk-s"><div class="ad">${esc(adi(a.id))}<small>${as}${sur ? " · erken çıkarsan ücret geri verilmez" : ""}</small></div>
 					<button data-etkvazgec="1">${sur ? "Çık" : "Vazgeç"}</button></div>`;   // erken çıkış (kullanıcı, 2026-11-17)
 			} else if (d.serbest === "Mesaide") {
@@ -3043,7 +3050,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 				m.tatil ? "Tatilde" : m.iste ? "İşte" : "Evde", m.iste) + ekoKutu(s.ekonomi, false) + `
 			<div class="ikili"><button class="hayir" data-evgoster="1">Evini göster</button>${s.is_var ? `<button class="hayir" data-isgoster="1">İş yerini göster</button>` : ""}</div>
 			<div class="ikili"><button class="hayir" data-fav="${esc(s.handle)}">${favoriMi(s.handle) ? "Favoriden çıkar" : "Favorilere al"}</button></div>
-			${dogrulandiMi ? `<div class="ikili"><button class="evet" data-bogulsakin="1" ${m.iste ? "disabled" : ""}>Boğulmaya gönder</button></div>` : ""}
+			${dogrulandiMi ? `<div class="ikili"><button class="evet" data-bogulsakin="1" ${m.iste || karYagiyor() ? "disabled" : ""}>Boğulmaya gönder</button></div>` : ""}
 			${halkaDugme(s.handle)}
 			${karakter ? "" : rozetler[s.handle] ? `<p class="bilgi">Bu karakterin kontrolü sahibinde.</p>` : `<div class="ikili"><button class="evet" data-kontrol="1">Kontrolü Al</button></div>`}
 			${kostumVar() ? (kostumAcik ? kostumIzgara(s.handle) : `<button class="git" data-kostumac="1"><b>Kostüm giydir</b><span>Cadılar Bayramı kostümleri</span><em>40 kostüm</em></button>`) : ""}`;
@@ -3670,6 +3677,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 			if (h && !HALKA_LIDER.includes(String(h).toLowerCase()) && halkaSimdi() < HALKA_OY_BIT)
 				window.miniakentHalkaSec(h, d.halka).catch((e) => console.warn("halka", e));
 		}
+		else if ((d.bogul || d.bogulsakin) && karYagiyor()) { }
 		else if (d.bogul) {   // kamera karakteri izler, birkaç saniye içinde sahilde belirir
 			window.miniakentBogul && window.miniakentBogul().catch((e) => console.warn("bogulma", e));
 			window.minikentSearch && window.minikentSearch(karakter);
@@ -4120,7 +4128,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		</script>
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"test/index-test-v202612101656.pck":10614532,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"mainPack":"test/index-test-v202612101656.pck"};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"test/index-test-v202612102240.pck":10638568,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"mainPack":"test/index-test-v202612102240.pck"};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
