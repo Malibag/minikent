@@ -3114,7 +3114,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 			const kapali = !!d.serbest;
 			h += `<div class="etk-l">${d.yerler.map((y) => `<div class="etk-s"><div class="ad">${esc(y.ad)}<small>${esc(y.alt)} · Enerji ${isaret(y.enerji) || "0"} · Huzur ${isaret(y.huzur) || "0"} · Sağlık ${isaret(y.saglik || 0) || "0"}</small></div>
 				<span class="fiyat">${y.ucret ? papel(y.ucret) : "Ücretsiz"}</span>
-				<button data-etk="${y.id}|0" ${kapali || !y.yeter ? "disabled" : ""}>Yürü</button><button class="koyu" data-etk="${y.id}|1" ${kapali || !y.taksi ? "disabled" : ""}>Taksi</button></div>`).join("")}</div>`;
+				<button data-etk="${y.id}|0" ${kapali || !y.yeter ? "disabled" : ""}>Yürü</button><button class="koyu" data-etk="${y.id}|1" ${kapali || !y.taksi ? "disabled" : ""}>Taksi · ${papel(20)}</button></div>`).join("")}</div>`;
 			h += parkurKutu() + ktSonucKutu();
 		return h + `<p class="bilgi">Bir etkinlik 1 oyun saati sürer, ücreti varınca ödenir. Taksi ${papel(20)}; yürümek ücretsiz. Değerler oyun saati başına.</p>`;
 		}],
@@ -4208,7 +4208,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		</script>
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"mainPack":"test803/index-803-v202612281106.pck","fileSizes":{"test803/index-803-v202612281106.pck":11745072,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"mainPack":"test803/index-803-v202612281923.pck","fileSizes":{"test803/index-803-v202612281923.pck":11746096,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
