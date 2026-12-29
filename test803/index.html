@@ -3116,7 +3116,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 				<span class="fiyat">${y.ucret ? papel(y.ucret) : "Ücretsiz"}</span>
 				<button data-etk="${y.id}|0" ${kapali || !y.yeter ? "disabled" : ""}>Yürü</button><button class="koyu" data-etk="${y.id}|1" ${kapali || !y.taksi ? "disabled" : ""}>Taksi · ${papel(20)}</button></div>`).join("")}</div>`;
 			h += parkurKutu() + ktSonucKutu();
-		return h + `<p class="bilgi">Bir etkinlik 1 oyun saati sürer, ücreti varınca ödenir. Taksi ${papel(20)}; yürümek ücretsiz. Değerler oyun saati başına.</p>`;
+		return h + `<p class="bilgi">Bir etkinlik 1 oyun saati sürer, ücreti varınca ödenir. Taksi ${papel(20)}; yürümek ücretsiz. Değerler bir etkinlik içindir; Kartopu ve Kardan Adam'da saat başına.</p>`;
 		}],
 		ilan: ["Karakterim", () => S8 ? ilan802() : `<div class="kutu bos"><p class="bilgi">Şu an açık ilan yok. İlanlar gün içinde farklı saatlerde çıkar.</p></div>`],
 		panel: ["Panel", () => S8 ? panel802() : ""],   // üstten iner (kullanıcı, 2026-11-25)
@@ -4208,7 +4208,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		</script>
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"mainPack":"test803/index-803-v202612282241.pck","fileSizes":{"test803/index-803-v202612282241.pck":11746304,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"mainPack":"test803/index-803-v202612290602.pck","fileSizes":{"test803/index-803-v202612290602.pck":11746368,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
