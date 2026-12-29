@@ -229,6 +229,8 @@ function gtag() { dataLayer.push(arguments); }
 	window.miniakentOlay = function (ad, bilgi) {
 		try { gtag("event", ad, bilgi || {}); } catch (e) {}
 	};
+	// açılan ekran: adlar uygulamadakiyle aynı (ana_ekran.gd _istat_ekran), üç platform Analytics'te birleşsin (2026-12-29)
+	window.miniakentEkran = function (ad) { window.miniakentOlay("screen_view", {screen_name: ad}); };
 	// çerez seçimi sonradan Hesap Ayarları > Çerez Tercihleri'nden değişir (kullanıcı, 2026-11-11); kapatınca Analytics
 	// çerezleri (_ga) silinir
 	window.miniakentCerez = function (acik) {
@@ -876,6 +878,7 @@ try {
 				for (const [k, r] of Object.entries(v.is)) {
 					const m = r && M8.M[r.m];
 					if (m) oyun.is[k] = { b: r.b / 1000, u: M8.UCRET[m[0]], a: m[1] };
+					if (m && r.e) oyun.is[k].o = Object.values(r.e).filter((x) => M8.M[x.m]).map((x) => [x.b / 1000, M8.UCRET[M8.M[x.m][0]], M8.M[x.m][1]]).sort((a, b) => a[0] - b[0]);   // önceki işler
 				}
 				for (const s of Object.values(v.sef || {})) {   // Şef: koltuğa oturduğu andan bir üst maaş grubunun ücreti
 					const r = s && oyun.is[s.k], m = r && M8.M[v.is[s.k].m];
@@ -898,13 +901,16 @@ try {
 					// 1) biten günün kurası: kazanılan başlangıç ilanı → kadro (ilanın kapandığı andan)
 					if (!v.is[K]) for (const [gn, gunB] of Object.entries(v.basvuru)) {
 						const g = +gn.slice(1);
-						if (!(g >= M8.ILK) || g >= n) continue;
+						if (!(g >= M8.ILK) || g >= n || g >= M8.ILAN2) continue;
 						const s = M8.kura(g, gunB), b = s.kisi[K];
 						if (b && s.ilan[b.i].kazanan.has(K)) {
 							await set(ref(db, P + "is/" + K), { m: M8.ilanlar(g)[b.i], b: M8.AY0 + (g + 1) * M8.GUN, n: g });
 							break;
 						}
 					}
+					// 1b) kariyer ilanı: kazanılan iş kapanış anından başlar; kilit süresindeki öteki kazançlar seçime kalır (ilan2Ciz)
+					const suAn = v.is[K], kaz = M8.ilanKazanilan(K, v.basvuru, now).find((x) => !suAn || x.il.s >= suAn.b + M8.KILIT);
+					if (kaz) await set(ref(db, P + "is/" + K), M8.isYaz(suAn, kaz.n, kaz.il, kaz.il.s));
 					// 2) kariyer alanı uzmanlığı: kadroluyken gerçek günün ilk girişi
 					const ki = v.is[K], km = ki && M8.M[ki.m];
 					if (km && ki.b <= now && !((v.uzm[K] || {})["a" + km[1]] || {})[bugun])
@@ -958,6 +964,11 @@ try {
 			// Favoriler hesaba bağlı (kullanıcı, 2026-11-25): kullanici/<karakter>/favori/<ad> = true
 			window.m802FavoriYaz = (h, ekle) => set(ref(db, "kullanici/" + K + "/favori/" + anahtar(h)), ekle ? true : null).catch((x) => console.warn("favori", x));
 			window.m802Basvur = (i) => set(ref(db, P + "basvuru/g" + M8.gunNo(miniakentSimdi()) + "/i" + i + "/" + K), serverTimestamp());
+			window.m802IlanBasvur = (n, i) => set(ref(db, P + "basvuru/g" + n + "/i" + i + "/" + K), serverTimestamp());
+			window.m802HemenAl = (n, il) => update(ref(db), { [P + "basvuru/g" + n + "/i" + il.i + "/!al"]: { k: K, t: serverTimestamp() },
+				[P + "gider/" + K + "/h" + n + "_" + il.i]: { n: M8.ilanAylik(il.m), ne: "hemen al", t: serverTimestamp() },
+				[P + "is/" + K]: M8.isYaz(v.is[K], n, il, miniakentSimdi() - 3000) });
+			window.m802IsSec = (n, il) => set(ref(db, P + "is/" + K), M8.isYaz(v.is[K], n, il, miniakentSimdi() - 3000));
 			window.m802KursBasla = (id) => {
 				const kr = M8.KURS.find((x) => x[0] === id);
 				if (!kr || v.kurs) return Promise.resolve();
@@ -1701,7 +1712,7 @@ body.gece #kontrol { --zemin: #22304f; --alan: #2c3b5e; --yazi: #fbe9cb; --soluk
 // - Bütün kadrolar boş başlar; herkes temel ücretle "Geçici" (26. karar). Başlangıç ilanını kazanan "Kadrolu".
 // - Başlangıç ilanları: her gerçek gün (12:00 TR'de döner, ekonomi.gd ay dönümüyle aynı) 12 ilan = maaş grubu 1/2/3'ün
 //   başlangıç havuzundan 4'er meslek; havuz bitmeden aynı meslek yeniden çıkmaz, her turda sıra değişir. İlan başına
-//   20 kadro, başvuru 250 papel; uygun başvuran ≤ 20 ise hepsi, fazlaysa eşit kura; kazanamayana bedel geri verilir.
+//   20 kadro, başvuru 250 papel; uygun başvuran ≤ 20 ise hepsi, fazlaysa eşit kura; başvuru bedeli iade edilmez (IADESIZ gününden itibaren).
 //   Gün bitince her cihaz aynı kurayı hesaplar (başvuranlar adlarına göre sıralanır, karıştırma o gün ve ilana bağlı).
 //   Bir oyuncunun bir günde yalnız ilk başvurusu geçerli; başvuru yalnız geçicilere açık (ilk gerçek işe geçiş).
 // - Kariyer alanı uzmanlığı: kadroluyken gerçek günün ilk girişi mesleğin alanına +%0,1, tavan %15; Başlangıç %0–0,9 ·
@@ -1711,11 +1722,92 @@ body.gece #kontrol { --zemin: #22304f; --alan: #2c3b5e; --yazi: #fbe9cb; --soluk
 if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyken hiç kurulmaz (kullanıcı, 2026-11-26)
 	const ALAN = ["Temizlik ve tesis hizmetleri", "Yiyecek ve içecek", "Konaklama ve turizm", "Perakende ve satış", "Ulaşım, lojistik ve depo", "Üretim ve fabrika", "İnşaat ve yapı", "Tarım, balıkçılık ve hayvanlar", "Güvenlik ve kamu düzeni", "Sağlık", "Hukuk ve adalet", "Finans, bankacılık ve sigorta", "Büro, yönetim ve insan kaynakları", "Eğitim", "Spor ve fitness", "Sanat, müzik ve sahne", "Medya, yayıncılık ve dil", "Tasarım, reklam ve pazarlama", "Bilişim ve yazılım", "Mühendislik, enerji ve Ar-Ge", "Güzellik, bakım ve moda"];
 	// ad: [maaş grubu, kariyer alanı no, başlangıç ilanı (0 değil · 1 uygun · 2 ehliyet şartıyla), minimum uzmanlık (0–3; −1 açık), ek yeterlilik]
-	const M = {"Temizlik Görevlisi":[1,0,1,0,"Yok"],"Temizlikçi":[1,0,1,0,"Yok"],"Hizmetli":[1,0,1,0,"Yok"],"Sokak Temizlik Görevlisi":[1,0,0,0,"Özel kadro"],"Çöp Toplama Görevlisi":[1,0,0,0,"Özel kadro"],"Bulaşıkçı":[1,1,1,0,"Yok"],"Komi":[1,1,1,0,"Yok"],"Çaycı":[1,1,1,0,"Yok"],"Kantinci":[1,1,0,0,"Özel kadro"],"Vagon Temizlik Görevlisi":[1,0,1,0,"Yok"],"Çamaşırhane Görevlisi":[1,0,1,0,"Yok"],"Şezlong Görevlisi":[1,2,1,0,"Yok"],"Otopark Görevlisi":[1,4,1,0,"Yok"],"Paketleme Görevlisi":[1,5,1,0,"Yok"],"İnşaat Çırağı":[1,6,1,0,"Yok"],"Stajyer Avukat":[1,10,0,0,"Eğitim"],"Stajyer Hemşire":[1,9,0,0,"Birden fazla şart"],"Grafiti Ustası Yardımcısı":[1,15,1,0,"Yok"],"Sokak Müzisyeni":[1,15,0,0,"Yok"],"Sokak Şarkıcısı":[1,15,0,0,"Yok"],"Sokak Dansçısı":[1,15,0,0,"Yok"],"Profesyonel Boğulan":[1,14,0,0,"Yok"],"Bellboy":[2,2,1,0,"Yok"],"Valeci":[2,2,2,0,"Ehliyet"],"Bagaj Görevlisi":[2,4,1,0,"Yok"],"Peron Görevlisi":[2,4,1,0,"Yok"],"Kat Görevlisi":[2,2,1,0,"Yok"],"Reyon Görevlisi":[2,3,1,0,"Yok"],"Kasiyer":[2,3,1,0,"Yok"],"Garson":[2,1,1,0,"Yok"],"Barista":[2,1,1,0,"Yok"],"Büfeci":[2,1,1,0,"Yok"],"Kokoreççi":[2,1,0,0,"Yok"],"Balık satıcısı":[2,3,1,0,"Yok"],"Çiçekçi":[2,3,0,0,"Yok"],"Danışma Görevlisi":[2,12,1,0,"Yok"],"Havuz Görevlisi":[2,2,1,0,"Yok"],"Spa Görevlisi":[2,20,1,0,"Yok"],"Sıpa Görevlisi":[2,7,0,0,"Yok"],"Kurye":[2,4,2,0,"Ehliyet"],"Postacı":[2,4,1,0,"Yok"],"Bekçi":[2,8,1,0,"Yok"],"Park Bekçisi":[2,8,1,0,"Yok"],"Gece Koruyucusu":[2,8,1,0,"Yok"],"Makas Görevlisi":[2,4,1,0,"Yok"],"İnşaat İşçisi":[2,6,1,0,"Yok"],"Spor Salonu Resepsiyonisti":[2,14,1,0,"Yok"],"Animatör":[2,15,1,0,"Yok"],"Manav":[2,3,1,0,"Yok"],"Üretim İşçisi":[3,5,1,0,"Yok"],"Depo Görevlisi":[3,4,1,0,"Yok"],"Soğuk Depo Görevlisi":[3,4,1,0,"Yok"],"Liman İşçisi":[3,4,1,0,"Yok"],"Ton Balığı İşçisi":[3,5,1,0,"Yok"],"Palamar Görevlisi":[3,4,1,0,"Yok"],"Liman Görevlisi":[3,4,0,0,"Yok"],"Güvenlik Görevlisi":[3,8,0,0,"Sertifika"],"Banka Gişe Görevlisi":[3,11,1,0,"Yok"],"Bilet Gişe Görevlisi":[3,4,1,0,"Yok"],"Çağrı Merkezi Görevlisi":[3,12,1,0,"Yok"],"Bahçıvan":[3,7,1,0,"Yok"],"Çiftçi":[3,7,0,0,"Yok"],"Balıkçı":[3,7,0,0,"Yok"],"Ormancı":[3,7,0,0,"Eğitim"],"Kasap":[3,1,0,0,"Mesleki eğitim"],"Pastacı":[3,1,0,0,"Mesleki eğitim"],"Barmen":[3,1,1,0,"Yok"],"Resepsiyonist":[3,2,1,0,"Yok"],"Rezervasyon Görevlisi":[3,2,1,0,"Yok"],"Betoncu":[3,6,1,0,"Yok"],"Kalıpçı":[3,6,1,0,"Yok"],"Puantör":[3,6,1,0,"Yok"],"İnşaat Ustası":[4,6,0,1,"Yok"],"Duvar Ustası":[4,6,0,1,"Yok"],"Tesisat Ustası":[4,6,0,1,"Yok"],"Mekanik Tesisat Ustası":[4,6,0,1,"Mesleki sertifika"],"Elektrik Ustası":[4,6,0,1,"Mesleki sertifika"],"Hat Bakım Ustası":[4,4,0,1,"Yok"],"Demirci":[4,6,0,1,"Yok"],"Kaynakçı":[4,5,0,1,"Mesleki sertifika"],"Terzi":[4,20,0,1,"Yok"],"Terzi ve Eğitmen":[4,20,0,2,"Yok"],"Kuaför":[4,20,0,0,"Mesleki eğitim"],"Makyöz":[4,20,0,0,"Mesleki eğitim"],"Masör":[4,20,0,0,"Mesleki eğitim"],"Bisiklet Tamircisi":[4,4,0,1,"Yok"],"Kamyon Şoförü":[4,4,0,0,"Ehliyet"],"Tır Şoförü":[4,4,0,0,"Birden fazla şart"],"Balık Kamyonu Şoförü":[4,4,0,0,"Ehliyet"],"Ambulans Şoförü":[4,4,0,0,"Ehliyet + ilk yardım/ambulans kullanma sertifikası"],"Kondüktör":[4,4,0,1,"Yok"],"Aşçı":[4,1,0,1,"Yok"],"Teknik Servis Görevlisi":[4,0,0,1,"Yok"],"Grafiti Ustası":[4,15,0,1,"Yok"],"Protez Tırnak Uzmanı":[4,20,0,1,"Yok"],"Güzellik Uzmanı":[4,20,0,0,"Mesleki eğitim"],"İstasyon Görevlisi":[4,4,0,1,"Yok"],"Hareket Memuru":[4,4,0,1,"Yok"],"Forklift Operatörü":[5,4,0,1,"Sertifika"],"Makine Operatörü":[5,5,0,1,"Mesleki sertifika"],"Vinç Operatörü":[5,6,0,1,"Sertifika"],"Rıhtım Vinci Operatörü":[5,4,0,1,"Sertifika"],"Ekskavatör Operatörü":[5,6,0,1,"Sertifika"],"Makinist":[5,4,0,2,"Birden fazla şart"],"Asansör Teknisyeni":[5,0,0,0,"Teknik eğitim"],"Bakım Teknisyeni":[5,5,0,0,"Teknik eğitim"],"Ses Teknisyeni":[5,16,0,0,"Yok"],"Laboratuvar Teknisyeni":[5,19,0,0,"Eğitim"],"Gıda Teknisyeni":[5,5,0,0,"Teknik eğitim"],"Kalite Kontrol Teknisyeni":[5,5,0,0,"Teknik eğitim"],"Diş Teknisyeni":[5,9,0,0,"Eğitim"],"Laborant":[5,9,0,0,"Birden fazla şart"],"Cankurtaran":[5,8,0,0,"Sertifika"],"Su Sporları Eğitmeni":[5,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Sörf Eğitmeni":[5,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Sörfçü":[5,14,0,1,"Yok"],"Tur Rehberi":[5,2,0,0,"Sertifika"],"Turizm Rehberi":[5,2,0,0,"Sertifika"],"Stüdyo Asistanı":[5,16,0,0,"Yok"],"Arşiv Görevlisi":[5,12,0,0,"Yok"],"Sekreter":[6,12,0,1,"Yok"],"Büro Memuru":[6,12,0,1,"Özel kadro"],"Postane Memuru":[6,4,0,1,"Yok"],"Veznedar":[6,11,0,1,"Yok"],"Tıbbi Sekreter":[6,12,0,0,"Mesleki eğitim"],"Zabıt Kâtibi":[6,10,0,0,"Birden fazla şart"],"Mübaşir":[6,10,0,0,"Birden fazla şart"],"İcra Memuru":[6,10,0,0,"Birden fazla şart"],"Yönetici Asistanı":[6,12,0,1,"Yok"],"Klinik Asistanı":[6,9,0,0,"Mesleki eğitim"],"Müşteri Temsilcisi":[6,3,0,1,"Yok"],"Müşteri Hizmetleri Uzmanı":[6,3,0,1,"Yok"],"Rezervasyon Uzmanı":[6,2,0,1,"Yok"],"Seyahat Danışmanı":[6,2,0,1,"Yok"],"Satış Uzmanı":[6,3,0,1,"Yok"],"Konsiyerj":[6,2,0,2,"Yok"],"Reklam ve Pazarlama Personeli":[6,17,0,0,"Yok"],"Banka Memuru":[6,11,0,1,"Yok"],"Gümrük Memuru":[6,4,0,1,"Kamu personeli yeterliliği"],"Stilist":[6,20,0,2,"Yok"],"Polis":[7,8,0,0,"Birden fazla şart"],"Trafik Polisi":[7,8,0,0,"Birden fazla şart"],"Zabıta":[7,8,0,0,"Özel kadro"],"Paramedik":[7,9,0,0,"Birden fazla şart"],"Acil Tıp Teknisyeni":[7,9,0,0,"Birden fazla şart"],"Anestezi Teknikeri":[7,9,0,0,"Birden fazla şart"],"Hemşire Yardımcısı":[7,9,0,0,"Mesleki eğitim"],"Vardiya Amiri":[7,5,0,2,"Yok"],"Yoga Eğitmeni":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Pilates Eğitmeni":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Fitness Eğitmeni":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Spor Hocası":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Dans Eğitmeni":[9,15,0,2,"Yok"],"Bale Eğitmeni":[9,15,0,2,"Yok"],"Bilişim Eğitmeni":[8,13,0,0,"Yok"],"Taekwondocu":[8,14,0,2,"Yok"],"Voleybol Oyuncusu":[8,14,0,2,"Yok"],"At Antrenörü":[8,7,0,1,"Yok"],"Kameraman":[8,16,0,1,"Yok"],"Fotoğrafçı":[8,16,0,1,"Yok"],"Ürün Fotoğrafçısı":[8,17,0,1,"Yok"],"Rötuş Uzmanı":[8,17,0,1,"Yok"],"Ressam":[8,15,0,1,"Yok"],"Resim Sanatçısı":[8,15,0,1,"Yok"],"Seramik Sanatçısı":[8,15,0,1,"Yok"],"Heykeltıraş":[8,15,0,1,"Yok"],"DJ":[8,15,0,1,"Yok"],"Müzisyen":[8,15,0,1,"Yok"],"Gitarist":[8,15,0,1,"Yok"],"Solist":[8,15,0,1,"Yok"],"Şarkıcı":[8,15,0,1,"Yok"],"Rock Müzik Sanatçısı":[8,15,0,1,"Yok"],"Doğaçlama Tiyatrocu":[8,15,0,1,"Yok"],"Oryantal Dans Hocası":[9,15,0,2,"Yok"],"Muhasebeci":[9,11,0,0,"Mesleki eğitim"],"Satın Alma Sorumlusu":[9,12,0,2,"Yok"],"Emlak Danışmanı":[9,3,0,0,"Mesleki sertifika"],"Sigorta Uzmanı":[9,11,0,0,"Mesleki eğitim"],"Hasar Uzmanı":[9,11,0,1,"Mesleki sertifika"],"Kredi Uzmanı":[9,11,0,1,"Yok"],"İK Uzmanı":[9,12,0,2,"Yok"],"İnsan Kaynakları Uzmanı":[9,12,0,2,"Yok"],"İşe Alım Uzmanı":[9,12,0,2,"Yok"],"İdari İşler Uzmanı":[9,12,0,2,"Yok"],"Lojistik Uzmanı":[9,4,0,2,"Yok"],"Lojistik Operasyon Uzmanı":[9,4,0,2,"Yok"],"Lojistik Planlama Uzmanı":[9,4,0,2,"Yok"],"Konteyner Planlama Uzmanı":[9,4,0,2,"Yok"],"Teknik Destek Uzmanı":[9,18,0,0,"Yok"],"Bilgi İşlem Uzmanı":[9,18,0,0,"Yok"],"IT Uzmanı":[9,18,0,0,"Yok"],"Sosyal Medya Uzmanı":[9,17,0,1,"Yok"],"E-Ticaret Uzmanı":[9,3,0,2,"Yok"],"Organizasyon Uzmanı":[9,17,0,1,"Yok"],"Etkinlik Koordinatörü":[9,17,0,2,"Yok"],"Mühendislik Proje Uzmanı":[9,19,0,1,"Yok"],"Kalite Kontrol Uzmanı":[9,5,0,2,"Yok"],"Değerleme Uzmanı":[9,11,0,1,"Mesleki sertifika"],"Halkla İlişkiler Uzmanı":[9,17,0,1,"Yok"],"Pazarlama Uzmanı":[9,17,0,1,"Yok"],"Reklamcı":[9,17,0,1,"Yok"],"İçerik Yazarı":[9,16,0,1,"Yok"],"Metin Yazarı":[9,17,0,1,"Yok"],"Redaktör":[9,16,0,1,"Yok"],"Çevirmen":[9,16,0,1,"Yok"],"Tercüman":[9,16,0,0,"Mesleki sertifika"],"Reklam Pazarlama Sorumlusu":[9,17,0,2,"Yok"],"Öğretmen":[10,13,0,0,"Eğitim"],"Rehber Öğretmen":[10,13,0,0,"Eğitim"],"İngilizce Öğretmeni":[10,13,0,0,"Eğitim"],"Almanca Öğretmeni":[10,13,0,0,"Eğitim"],"Edebiyat Öğretmeni":[10,13,0,0,"Eğitim"],"Matematik Öğretmeni":[10,13,0,0,"Eğitim"],"Resim Öğretmeni":[10,13,0,0,"Eğitim"],"Müzik Öğretmeni":[10,13,0,0,"Eğitim"],"Beden Eğitimi Öğretmeni":[10,13,0,0,"Eğitim"],"Okul Öncesi Öğretmeni":[10,13,0,0,"Eğitim"],"Anasınıfı Öğretmeni":[10,13,0,0,"Eğitim"],"Gitar Öğretmeni":[10,13,0,0,"Mesleki eğitim"],"Piyano Öğretmeni":[10,13,0,0,"Mesleki eğitim"],"Şan Öğretmeni":[10,13,0,0,"Mesleki eğitim"],"Yazılım Eğitmeni":[10,13,0,1,"Yok"],"Eğitim Danışmanı":[10,13,0,2,"Yok"],"Hemşire":[10,9,0,0,"Eğitim"],"Ebe":[10,9,0,0,"Birden fazla şart"],"Fizyoterapist":[10,9,0,0,"Eğitim"],"Diyetisyen":[10,9,0,0,"Eğitim"],"Çocuk Gelişimi Uzmanı":[10,9,0,0,"Üniversite veya ileri eğitim: çocuk gelişimi eğitimi"],"Koreograf":[10,15,0,3,"Yok"],"Spiker":[10,16,0,2,"Yok"],"Radyo Programcısı":[10,16,0,1,"Yok"],"Muhabir":[10,16,0,1,"Yok"],"Gazeteci":[10,16,0,2,"Yok"],"Editör":[10,16,0,2,"Yok"],"Kurgucu":[10,16,0,1,"Yok"],"Haber Spikeri":[10,16,0,2,"Yok"],"Haber Sunucusu":[10,16,0,2,"Yok"],"Grafik Tasarımcı":[11,17,0,2,"Yok"],"Web Tasarımcı":[11,18,0,1,"Yok"],"3B Sanatçı":[11,17,0,2,"Yok"],"Oyun Tasarımcısı":[11,18,0,1,"Yok"],"Moda Tasarımcısı":[11,20,0,3,"Yok"],"Modacı":[11,20,0,3,"Yok"],"İç Mimar":[11,6,0,0,"Eğitim"],"İş Analisti":[11,12,0,2,"Yok"],"Veri Analisti":[11,18,0,1,"Yok"],"Finans Uzmanı":[11,11,0,2,"Yok"],"Ağ Uzmanı":[11,18,0,1,"Yok"],"Yazılım Test Uzmanı":[11,18,0,1,"Yok"],"Araştırmacı":[11,19,0,2,"Yok"],"Biyolog":[11,19,0,0,"Üniversite veya ileri eğitim: biyoloji eğitimi"],"İş Güvenliği Uzmanı":[11,6,0,2,"Sertifika"],"Başmuhabir":[11,16,0,3,"Yok"],"Liman Koordinatörü":[11,4,0,3,"Yok"],"Banka Koordinatörü":[11,11,0,3,"Yok"],"Kafe Sahibi":[11,1,0,-1,"Yok"],"Yazılımcı":[12,18,0,2,"Yok"],"Oyun Geliştirici":[12,18,0,2,"Yok"],"Mobil Uygulama Geliştirici":[12,18,0,2,"Yok"],"Bilişim Uzmanı":[12,18,0,2,"Yok"],"Endüstri Mühendisi":[12,19,0,0,"Eğitim"],"Üretim Mühendisi":[12,19,0,0,"Eğitim"],"Makine Mühendisi":[12,19,0,0,"Eğitim"],"İnşaat Mühendisi":[12,19,0,0,"Eğitim"],"Elektrik Mühendisi":[12,19,0,0,"Eğitim"],"Elektrik-Elektronik Mühendisi":[12,19,0,0,"Eğitim"],"Harita Mühendisi":[12,19,0,0,"Eğitim"],"Mimar":[12,6,0,0,"Eğitim"],"Kılavuz Kaptan":[12,4,0,3,"Birden fazla şart"],"Komiser Yardımcısı":[12,8,0,2,"Birden fazla şart"],"Veri Bilimci":[13,18,0,3,"Yok"],"Siber Güvenlik Uzmanı":[13,18,0,3,"Yok"],"Finans Analisti":[13,11,0,2,"Yok"],"Yatırım Danışmanı":[13,11,0,2,"Sertifika"],"Borsa Brokeri":[13,11,0,2,"Sertifika"],"Mali Müşavir":[13,11,0,2,"Birden fazla şart"],"Kurumsal Proje Yöneticisi":[13,12,0,3,"Yok"],"Yönetim Danışmanı":[13,12,0,3,"Yok"],"Hukuk Danışmanı":[13,10,0,2,"Eğitim"],"Psikolog":[13,9,0,0,"Eğitim"],"Adli Psikolog":[13,9,0,1,"Üniversite veya ileri eğitim: psikoloji eğitimi + adli psikoloji uzmanlığı"],"Veteriner":[13,7,0,0,"Eğitim"],"Koordinatör Veteriner":[13,7,0,3,"Eğitim"],"Eczacı":[13,9,0,0,"Birden fazla şart"],"Ekonomist":[13,11,0,0,"Eğitim"],"Avukat":[14,10,0,1,"Birden fazla şart"],"Diş Hekimi":[14,9,0,0,"Eğitim"],"Doktor":[15,9,0,0,"Eğitim"],"Çocuk Doktoru":[15,9,0,2,"Birden fazla şart"],"Göz Doktoru":[15,9,0,2,"Birden fazla şart"],"Acil Doktoru":[15,9,0,2,"Birden fazla şart"],"Kadın Doğum Doktoru":[15,9,0,2,"Birden fazla şart"],"Psikiyatrist":[15,9,0,2,"Birden fazla şart"],"Hâkim":[16,10,0,3,"Birden fazla şart"],"Savcı":[16,10,0,3,"Birden fazla şart"],"Cerrah":[17,9,0,2,"Birden fazla şart"],"Beyin Cerrahı":[18,9,0,3,"Birden fazla şart"],"Kalp Cerrahı":[18,9,0,3,"Birden fazla şart"]};
+	const M = {"Oyuncu":[8,15,0,1,"Yok"],"Dansçı":[8,15,0,1,"Yok"],"Temizlik Görevlisi":[1,0,1,0,"Yok"],"Temizlikçi":[1,0,1,0,"Yok"],"Hizmetli":[1,0,1,0,"Yok"],"Sokak Temizlik Görevlisi":[1,0,0,0,"Yok"],"Çöp Toplama Görevlisi":[1,0,0,0,"Yok"],"Bulaşıkçı":[1,1,1,0,"Yok"],"Komi":[1,1,1,0,"Yok"],"Çaycı":[1,1,1,0,"Yok"],"Kantinci":[1,1,0,0,"Özel kadro"],"Vagon Temizlik Görevlisi":[1,0,1,0,"Yok"],"Çamaşırhane Görevlisi":[1,0,1,0,"Yok"],"Şezlong Görevlisi":[1,2,1,0,"Yok"],"Otopark Görevlisi":[1,4,1,0,"Yok"],"Paketleme Görevlisi":[1,5,1,0,"Yok"],"İnşaat Çırağı":[1,6,1,0,"Yok"],"Stajyer Avukat":[1,10,0,0,"Eğitim"],"Stajyer Hemşire":[1,9,0,0,"Birden fazla şart"],"Grafiti Ustası Yardımcısı":[1,15,1,0,"Yok"],"Sokak Müzisyeni":[1,15,0,0,"Yok"],"Sokak Şarkıcısı":[1,15,0,0,"Yok"],"Sokak Dansçısı":[1,15,0,0,"Yok"],"Profesyonel Boğulan":[1,14,0,0,"Yok"],"Bellboy":[2,2,1,0,"Yok"],"Valeci":[2,2,2,0,"Ehliyet"],"Bagaj Görevlisi":[2,4,1,0,"Yok"],"Peron Görevlisi":[2,4,1,0,"Yok"],"Kat Görevlisi":[2,2,1,0,"Yok"],"Reyon Görevlisi":[2,3,1,0,"Yok"],"Kasiyer":[2,3,1,0,"Yok"],"Garson":[2,1,1,0,"Yok"],"Barista":[2,1,1,0,"Yok"],"Büfeci":[2,1,1,0,"Yok"],"Kokoreççi":[2,1,0,0,"Yok"],"Balık satıcısı":[2,3,1,0,"Yok"],"Çiçekçi":[2,3,0,0,"Yok"],"Danışma Görevlisi":[2,12,1,0,"Yok"],"Havuz Görevlisi":[2,2,1,0,"Yok"],"Spa Görevlisi":[2,20,1,0,"Yok"],"Sıpa Görevlisi":[2,7,0,0,"Yok"],"Kurye":[2,4,2,0,"Ehliyet"],"Postacı":[2,4,1,0,"Yok"],"Bekçi":[2,8,1,0,"Yok"],"Park Bekçisi":[2,8,1,0,"Yok"],"Gece Koruyucusu":[2,8,1,0,"Yok"],"Makas Görevlisi":[2,4,1,0,"Yok"],"İnşaat İşçisi":[2,6,1,0,"Yok"],"Spor Salonu Resepsiyonisti":[2,14,1,0,"Yok"],"Animatör":[2,15,1,0,"Yok"],"Manav":[2,3,1,0,"Yok"],"Üretim İşçisi":[3,5,1,0,"Yok"],"Depo Görevlisi":[3,4,1,0,"Yok"],"Soğuk Depo Görevlisi":[3,4,1,0,"Yok"],"Liman İşçisi":[3,4,1,0,"Yok"],"Ton Balığı İşçisi":[3,5,1,0,"Yok"],"Palamar Görevlisi":[3,4,1,0,"Yok"],"Liman Görevlisi":[3,4,0,0,"Yok"],"Güvenlik Görevlisi":[3,8,0,0,"Sertifika"],"Banka Gişe Görevlisi":[3,11,1,0,"Yok"],"Bilet Gişe Görevlisi":[3,4,1,0,"Yok"],"Çağrı Merkezi Görevlisi":[3,12,1,0,"Yok"],"Bahçıvan":[3,7,1,0,"Yok"],"Çiftçi":[3,7,0,0,"Yok"],"Balıkçı":[3,7,0,0,"Yok"],"Ormancı":[3,7,0,0,"Eğitim"],"Kasap":[3,1,0,0,"Mesleki eğitim"],"Pastacı":[3,1,0,0,"Mesleki eğitim"],"Barmen":[3,1,1,0,"Yok"],"Resepsiyonist":[3,2,1,0,"Yok"],"Rezervasyon Görevlisi":[3,2,1,0,"Yok"],"Betoncu":[3,6,1,0,"Yok"],"Kalıpçı":[3,6,1,0,"Yok"],"Puantör":[3,6,1,0,"Yok"],"İnşaat Ustası":[4,6,0,1,"Yok"],"Duvar Ustası":[4,6,0,1,"Yok"],"Tesisat Ustası":[4,6,0,1,"Yok"],"Mekanik Tesisat Ustası":[4,6,0,1,"Mesleki sertifika"],"Elektrik Ustası":[4,6,0,1,"Mesleki sertifika"],"Hat Bakım Ustası":[4,4,0,1,"Yok"],"Demirci":[4,6,0,1,"Yok"],"Kaynakçı":[4,5,0,1,"Mesleki sertifika"],"Terzi":[4,20,0,1,"Yok"],"Terzi ve Eğitmen":[4,20,0,2,"Yok"],"Kuaför":[4,20,0,0,"Mesleki eğitim"],"Makyöz":[4,20,0,0,"Mesleki eğitim"],"Masör":[4,20,0,0,"Mesleki eğitim"],"Bisiklet Tamircisi":[4,4,0,1,"Yok"],"Kamyon Şoförü":[4,4,0,0,"Ehliyet"],"Tır Şoförü":[4,4,0,0,"Birden fazla şart"],"Balık Kamyonu Şoförü":[4,4,0,0,"Ehliyet"],"Ambulans Şoförü":[4,4,0,0,"Ehliyet + ilk yardım/ambulans kullanma sertifikası"],"Kondüktör":[4,4,0,1,"Yok"],"Aşçı":[4,1,0,1,"Yok"],"Teknik Servis Görevlisi":[4,0,0,1,"Yok"],"Grafiti Ustası":[4,15,0,1,"Yok"],"Protez Tırnak Uzmanı":[4,20,0,1,"Yok"],"Güzellik Uzmanı":[4,20,0,0,"Mesleki eğitim"],"İstasyon Görevlisi":[4,4,0,1,"Yok"],"Hareket Memuru":[4,4,0,1,"Yok"],"Forklift Operatörü":[5,4,0,1,"Sertifika"],"Makine Operatörü":[5,5,0,1,"Mesleki sertifika"],"Vinç Operatörü":[5,6,0,1,"Sertifika"],"Rıhtım Vinci Operatörü":[5,4,0,1,"Sertifika"],"Ekskavatör Operatörü":[5,6,0,1,"Sertifika"],"Makinist":[5,4,0,2,"Birden fazla şart"],"Asansör Teknisyeni":[5,0,0,0,"Teknik eğitim"],"Bakım Teknisyeni":[5,5,0,0,"Teknik eğitim"],"Ses Teknisyeni":[5,16,0,0,"Yok"],"Laboratuvar Teknisyeni":[5,19,0,0,"Eğitim"],"Gıda Teknisyeni":[5,5,0,0,"Teknik eğitim"],"Kalite Kontrol Teknisyeni":[5,5,0,0,"Teknik eğitim"],"Diş Teknisyeni":[5,9,0,0,"Eğitim"],"Laborant":[5,9,0,0,"Birden fazla şart"],"Cankurtaran":[5,8,0,0,"Sertifika"],"Su Sporları Eğitmeni":[5,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Sörf Eğitmeni":[5,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Sörfçü":[5,14,0,1,"Yok"],"Tur Rehberi":[5,2,0,0,"Sertifika"],"Turizm Rehberi":[5,2,0,0,"Sertifika"],"Stüdyo Asistanı":[5,16,0,0,"Yok"],"Arşiv Görevlisi":[5,12,0,0,"Yok"],"Sekreter":[6,12,0,1,"Yok"],"Büro Memuru":[6,12,0,1,"Yok"],"Postane Memuru":[6,4,0,1,"Yok"],"Veznedar":[6,11,0,1,"Yok"],"Tıbbi Sekreter":[6,12,0,0,"Mesleki eğitim"],"Zabıt Kâtibi":[6,10,0,0,"Birden fazla şart"],"Mübaşir":[6,10,0,0,"Birden fazla şart"],"İcra Memuru":[6,10,0,0,"Birden fazla şart"],"Yönetici Asistanı":[6,12,0,1,"Yok"],"Klinik Asistanı":[6,9,0,0,"Mesleki eğitim"],"Müşteri Temsilcisi":[6,3,0,1,"Yok"],"Müşteri Hizmetleri Uzmanı":[6,3,0,1,"Yok"],"Rezervasyon Uzmanı":[6,2,0,1,"Yok"],"Seyahat Danışmanı":[6,2,0,1,"Yok"],"Satış Uzmanı":[6,3,0,1,"Yok"],"Konsiyerj":[6,2,0,2,"Yok"],"Reklam ve Pazarlama Personeli":[6,17,0,0,"Yok"],"Banka Memuru":[6,11,0,1,"Yok"],"Gümrük Memuru":[6,4,0,1,"Yok"],"Stilist":[6,20,0,2,"Yok"],"Polis":[7,8,0,0,"Birden fazla şart"],"Trafik Polisi":[7,8,0,0,"Birden fazla şart"],"Zabıta":[7,8,0,0,"Yok"],"Paramedik":[7,9,0,0,"Birden fazla şart"],"Acil Tıp Teknisyeni":[7,9,0,0,"Birden fazla şart"],"Anestezi Teknikeri":[7,9,0,0,"Birden fazla şart"],"Hemşire Yardımcısı":[7,9,0,0,"Mesleki eğitim"],"Vardiya Amiri":[7,5,0,2,"Yok"],"Yoga Eğitmeni":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Pilates Eğitmeni":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Fitness Eğitmeni":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Spor Hocası":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Dans Eğitmeni":[9,15,0,2,"Yok"],"Bale Eğitmeni":[9,15,0,2,"Yok"],"Bilişim Eğitmeni":[8,13,0,0,"Yok"],"Taekwondocu":[8,14,0,2,"Yok"],"Voleybol Oyuncusu":[8,14,0,2,"Yok"],"At Antrenörü":[8,7,0,1,"Yok"],"Kameraman":[8,16,0,1,"Yok"],"Fotoğrafçı":[8,16,0,1,"Yok"],"Ürün Fotoğrafçısı":[8,17,0,1,"Yok"],"Rötuş Uzmanı":[8,17,0,1,"Yok"],"Ressam":[8,15,0,1,"Yok"],"Resim Sanatçısı":[8,15,0,1,"Yok"],"Seramik Sanatçısı":[8,15,0,1,"Yok"],"Heykeltıraş":[8,15,0,1,"Yok"],"DJ":[8,15,0,1,"Yok"],"Müzisyen":[8,15,0,1,"Yok"],"Gitarist":[8,15,0,1,"Yok"],"Solist":[8,15,0,1,"Yok"],"Şarkıcı":[8,15,0,1,"Yok"],"Rock Müzik Sanatçısı":[8,15,0,1,"Yok"],"Doğaçlama Tiyatrocu":[8,15,0,1,"Yok"],"Oryantal Dans Hocası":[9,15,0,2,"Yok"],"Muhasebeci":[9,11,0,0,"Mesleki eğitim"],"Satın Alma Sorumlusu":[9,12,0,2,"Yok"],"Emlak Danışmanı":[9,3,0,0,"Mesleki sertifika"],"Sigorta Uzmanı":[9,11,0,0,"Mesleki eğitim"],"Hasar Uzmanı":[9,11,0,1,"Mesleki sertifika"],"Kredi Uzmanı":[9,11,0,1,"Yok"],"İK Uzmanı":[9,12,0,2,"Yok"],"İnsan Kaynakları Uzmanı":[9,12,0,2,"Yok"],"İşe Alım Uzmanı":[9,12,0,2,"Yok"],"İdari İşler Uzmanı":[9,12,0,2,"Yok"],"Lojistik Uzmanı":[9,4,0,2,"Yok"],"Lojistik Operasyon Uzmanı":[9,4,0,2,"Yok"],"Lojistik Planlama Uzmanı":[9,4,0,2,"Yok"],"Konteyner Planlama Uzmanı":[9,4,0,2,"Yok"],"Teknik Destek Uzmanı":[9,18,0,0,"Yok"],"Bilgi İşlem Uzmanı":[9,18,0,0,"Yok"],"IT Uzmanı":[9,18,0,0,"Yok"],"Sosyal Medya Uzmanı":[9,17,0,1,"Yok"],"E-Ticaret Uzmanı":[9,3,0,2,"Yok"],"Organizasyon Uzmanı":[9,17,0,1,"Yok"],"Etkinlik Koordinatörü":[9,17,0,2,"Yok"],"Mühendislik Proje Uzmanı":[9,19,0,1,"Yok"],"Kalite Kontrol Uzmanı":[9,5,0,2,"Yok"],"Değerleme Uzmanı":[9,11,0,1,"Mesleki sertifika"],"Halkla İlişkiler Uzmanı":[9,17,0,1,"Yok"],"Pazarlama Uzmanı":[9,17,0,1,"Yok"],"Reklamcı":[9,17,0,1,"Yok"],"İçerik Yazarı":[9,16,0,1,"Yok"],"Metin Yazarı":[9,17,0,1,"Yok"],"Redaktör":[9,16,0,1,"Yok"],"Çevirmen":[9,16,0,1,"Yok"],"Tercüman":[9,16,0,0,"Mesleki sertifika"],"Reklam Pazarlama Sorumlusu":[9,17,0,2,"Yok"],"Öğretmen":[10,13,0,0,"Eğitim"],"Rehber Öğretmen":[10,13,0,0,"Eğitim"],"İngilizce Öğretmeni":[10,13,0,0,"Eğitim"],"Almanca Öğretmeni":[10,13,0,0,"Eğitim"],"Edebiyat Öğretmeni":[10,13,0,0,"Eğitim"],"Matematik Öğretmeni":[10,13,0,0,"Eğitim"],"Resim Öğretmeni":[10,13,0,0,"Eğitim"],"Müzik Öğretmeni":[10,13,0,0,"Eğitim"],"Beden Eğitimi Öğretmeni":[10,13,0,0,"Eğitim"],"Okul Öncesi Öğretmeni":[10,13,0,0,"Eğitim"],"Anasınıfı Öğretmeni":[10,13,0,0,"Eğitim"],"Gitar Öğretmeni":[10,13,0,0,"Mesleki eğitim"],"Piyano Öğretmeni":[10,13,0,0,"Mesleki eğitim"],"Şan Öğretmeni":[10,13,0,0,"Mesleki eğitim"],"Yazılım Eğitmeni":[10,13,0,1,"Yok"],"Eğitim Danışmanı":[10,13,0,2,"Yok"],"Hemşire":[10,9,0,0,"Eğitim"],"Ebe":[10,9,0,0,"Birden fazla şart"],"Fizyoterapist":[10,9,0,0,"Eğitim"],"Diyetisyen":[10,9,0,0,"Eğitim"],"Çocuk Gelişimi Uzmanı":[10,9,0,0,"Üniversite veya ileri eğitim: çocuk gelişimi eğitimi"],"Koreograf":[10,15,0,3,"Yok"],"Spiker":[10,16,0,2,"Yok"],"Radyo Programcısı":[10,16,0,1,"Yok"],"Muhabir":[10,16,0,1,"Yok"],"Gazeteci":[10,16,0,2,"Yok"],"Editör":[10,16,0,2,"Yok"],"Kurgucu":[10,16,0,1,"Yok"],"Haber Spikeri":[10,16,0,2,"Yok"],"Haber Sunucusu":[10,16,0,2,"Yok"],"Grafik Tasarımcı":[11,17,0,2,"Yok"],"Web Tasarımcı":[11,18,0,1,"Yok"],"3B Sanatçı":[11,17,0,2,"Yok"],"Oyun Tasarımcısı":[11,18,0,1,"Yok"],"Moda Tasarımcısı":[11,20,0,3,"Yok"],"Modacı":[11,20,0,3,"Yok"],"İç Mimar":[11,6,0,0,"Eğitim"],"İş Analisti":[11,12,0,2,"Yok"],"Veri Analisti":[11,18,0,1,"Yok"],"Finans Uzmanı":[11,11,0,2,"Yok"],"Ağ Uzmanı":[11,18,0,1,"Yok"],"Yazılım Test Uzmanı":[11,18,0,1,"Yok"],"Araştırmacı":[11,19,0,2,"Yok"],"Biyolog":[11,19,0,0,"Üniversite veya ileri eğitim: biyoloji eğitimi"],"İş Güvenliği Uzmanı":[11,6,0,2,"Sertifika"],"Başmuhabir":[11,16,0,3,"Yok"],"Liman Koordinatörü":[11,4,0,3,"Yok"],"Banka Koordinatörü":[11,11,0,3,"Yok"],"Kafe Sahibi":[11,1,0,-1,"Yok"],"Yazılımcı":[12,18,0,2,"Yok"],"Oyun Geliştirici":[12,18,0,2,"Yok"],"Mobil Uygulama Geliştirici":[12,18,0,2,"Yok"],"Bilişim Uzmanı":[12,18,0,2,"Yok"],"Endüstri Mühendisi":[12,19,0,0,"Eğitim"],"Üretim Mühendisi":[12,19,0,0,"Eğitim"],"Makine Mühendisi":[12,19,0,0,"Eğitim"],"İnşaat Mühendisi":[12,19,0,0,"Eğitim"],"Elektrik Mühendisi":[12,19,0,0,"Eğitim"],"Elektrik-Elektronik Mühendisi":[12,19,0,0,"Eğitim"],"Harita Mühendisi":[12,19,0,0,"Eğitim"],"Mimar":[12,6,0,0,"Eğitim"],"Kılavuz Kaptan":[12,4,0,3,"Birden fazla şart"],"Komiser Yardımcısı":[12,8,0,2,"Birden fazla şart"],"Veri Bilimci":[13,18,0,3,"Yok"],"Siber Güvenlik Uzmanı":[13,18,0,3,"Yok"],"Finans Analisti":[13,11,0,2,"Yok"],"Yatırım Danışmanı":[13,11,0,2,"Sertifika"],"Borsa Brokeri":[13,11,0,2,"Sertifika"],"Mali Müşavir":[13,11,0,2,"Birden fazla şart"],"Kurumsal Proje Yöneticisi":[13,12,0,3,"Yok"],"Yönetim Danışmanı":[13,12,0,3,"Yok"],"Hukuk Danışmanı":[13,10,0,2,"Eğitim"],"Psikolog":[13,9,0,0,"Eğitim"],"Adli Psikolog":[13,9,0,1,"Üniversite veya ileri eğitim: psikoloji eğitimi + adli psikoloji uzmanlığı"],"Veteriner":[13,7,0,0,"Eğitim"],"Koordinatör Veteriner":[13,7,0,3,"Eğitim"],"Eczacı":[13,9,0,0,"Birden fazla şart"],"Ekonomist":[13,11,0,0,"Eğitim"],"Avukat":[14,10,0,1,"Birden fazla şart"],"Diş Hekimi":[14,9,0,0,"Eğitim"],"Doktor":[15,9,0,0,"Eğitim"],"Çocuk Doktoru":[15,9,0,2,"Birden fazla şart"],"Göz Doktoru":[15,9,0,2,"Birden fazla şart"],"Acil Doktoru":[15,9,0,2,"Birden fazla şart"],"Kadın Doğum Doktoru":[15,9,0,2,"Birden fazla şart"],"Psikiyatrist":[15,9,0,2,"Birden fazla şart"],"Hâkim":[16,10,0,3,"Birden fazla şart"],"Savcı":[16,10,0,3,"Birden fazla şart"],"Cerrah":[17,9,0,2,"Birden fazla şart"],"Beyin Cerrahı":[18,9,0,3,"Birden fazla şart"],"Kalp Cerrahı":[18,9,0,3,"Birden fazla şart"]};
+	const IS_YERI = {
+		"Miniakent Bankası": "Banka Gişe Görevlisi:72|Banka Memuru:57|Kredi Uzmanı:43|Müşteri Temsilcisi:43|Çağrı Merkezi Görevlisi:43|Veznedar:36|Güvenlik Görevlisi:29|Muhasebeci:29|Temizlik Görevlisi:21|Bilgi İşlem Uzmanı:14|Bilişim Uzmanı:14|Borsa Brokeri:14|Pazarlama Uzmanı:14|Aşçı:7|Halkla İlişkiler Uzmanı:7|Reklamcı:7|Satın Alma Sorumlusu:7",
+		"Miniakent Limanı": "Liman İşçisi:32|Depo Görevlisi:16|Forklift Operatörü:11|Tır Şoförü:11|Palamar Görevlisi:9|Gümrük Memuru:8|Rıhtım Vinci Operatörü:8|Konteyner Planlama Uzmanı:4|Kılavuz Kaptan:3|İş Güvenliği Uzmanı:2",
+		"Miniakent Fabrikası 1": "Üretim İşçisi:35|Makine Operatörü:14|Paketleme Görevlisi:14|Depo Görevlisi:9|Bakım Teknisyeni:7|Forklift Operatörü:6|Kaynakçı:6|Kalite Kontrol Uzmanı:4|Üretim Mühendisi:4",
+		"Miniakent Fabrikası 2": "Üretim İşçisi:34|Makine Operatörü:14|Paketleme Görevlisi:14|Depo Görevlisi:9|Bakım Teknisyeni:7|Forklift Operatörü:6|Kaynakçı:6|Üretim Mühendisi:4|Kalite Kontrol Uzmanı:3|Elektrik Mühendisi:2",
+		"Miniakent Sağlık Merkezi": "Hemşire:23|Doktor:18|Tıbbi Sekreter:9|Diş Hekimi:7|Fizyoterapist:7|Diyetisyen:5|Diş Teknisyeni:5|Psikolog:5",
+		"Miniakent Mimarlık Atölyesi": "Mimar:47|İç Mimar:31",
+		"Miniakent Belediyesi": "Sokak Temizlik Görevlisi:35|Çöp Toplama Görevlisi:28|Zabıta:14",
+		"Grand Miniakent Oteli": "Kat Görevlisi:13|Garson:8|Temizlik Görevlisi:5|Animatör:4|Aşçı:4|Bulaşıkçı:4|Güvenlik Görevlisi:4|Komi:4|Resepsiyonist:4|Barmen:2|Bellboy:2|Spa Görevlisi:2|Valeci:2|Çamaşırhane Görevlisi:2|Bahçıvan:1|Elektrik Ustası:1|Havuz Görevlisi:1|Konsiyerj:1|Mekanik Tesisat Ustası:1|Muhasebeci:1|Pastacı:1|Rezervasyon Görevlisi:1|Satın Alma Sorumlusu:1|Masör:1|Reklam ve Pazarlama Personeli:1",
+		"Miniakent Spor Salonu": "Spor Hocası:25|Pilates Eğitmeni:15|Yoga Eğitmeni:15|Spor Salonu Resepsiyonisti:10|Taekwondocu:5|Voleybol Oyuncusu:5",
+		"Miniakent Yapı Mühendislik A.Ş.": "İnşaat İşçisi:12|İnşaat Çırağı:6|Betoncu:5|Duvar Ustası:5|Kalıpçı:5|İnşaat Ustası:5|Demirci:3|Elektrik Ustası:3|Kamyon Şoförü:3|Tesisat Ustası:3|İnşaat Mühendisi:3|Bekçi:2|Ekskavatör Operatörü:2|Elektrik Mühendisi:2|Kaynakçı:2|Muhasebeci:2|Puantör:2|Vinç Operatörü:2|İş Güvenliği Uzmanı:2|Harita Mühendisi:1|Makine Mühendisi:1|Mimar:1|Satın Alma Sorumlusu:1|Temizlik Görevlisi:1|Çaycı:1",
+		"Miniakent Ticaret A.Ş.": "Satış Uzmanı:12|Emlak Danışmanı:7|Müşteri Temsilcisi:7|Çağrı Merkezi Görevlisi:7|Pazarlama Uzmanı:5|Sekreter:5|Sigorta Uzmanı:5|Arşiv Görevlisi:2|Bilgi İşlem Uzmanı:2|Halkla İlişkiler Uzmanı:2|Veri Analisti:2|Çevirmen:2|İnsan Kaynakları Uzmanı:2",
+		"Miniakent Telekom": "Çağrı Merkezi Görevlisi:28|Teknik Destek Uzmanı:23|Ağ Uzmanı:11",
+		"Miniakent Gayrimenkul": "Emlak Danışmanı:51|Değerleme Uzmanı:10",
+		"Miniakent Devlet Hastanesi": "Hemşire:16|Doktor:9|Hemşire Yardımcısı:3|Acil Tıp Teknisyeni:2|Paramedik:2|Cerrah:2|Laborant:2|Tıbbi Sekreter:2|Acil Doktoru:2|Ambulans Şoförü:2|Anestezi Teknikeri:2|Ebe:2|Eczacı:2|Fizyoterapist:2|Stajyer Hemşire:2|Çocuk Doktoru:2|Kadın Doğum Doktoru:1|Biyolog:1|Diyetisyen:1|Diş Hekimi:1|Göz Doktoru:1|Kasiyer:1|Psikiyatrist:1|Psikolog:1|Çocuk Gelişimi Uzmanı:1|Beyin Cerrahı:1|Kalp Cerrahı:1",
+		"Miniakent Mühendislik A.Ş.": "Makine Mühendisi:23|İnşaat Mühendisi:23|Mühendislik Proje Uzmanı:15",
+		"Miniakent Müzik Kursu": "Gitar Öğretmeni:17|Müzik Öğretmeni:17|Piyano Öğretmeni:17|Şan Öğretmeni:11",
+		"Miniakent Enerji A.Ş.": "Elektrik-Elektronik Mühendisi:44|Endüstri Mühendisi:15",
+		"Miniakent Sigorta A.Ş.": "Sigorta Uzmanı:25|Müşteri Temsilcisi:19|Hasar Uzmanı:12",
+		"Miniakent Dershanesi": "Öğretmen:42|Eğitim Danışmanı:7|Rehber Öğretmen:7",
+		"Miniakent Fitness Kulübü": "Fitness Eğitmeni:25|Yoga Eğitmeni:12|Pilates Eğitmeni:12|Spor Salonu Resepsiyonisti:6",
+		"Miniakent Turizm": "Tur Rehberi:24|Seyahat Danışmanı:18|Rezervasyon Uzmanı:12",
+		"Miniakent Dil Okulu": "İngilizce Öğretmeni:30|Almanca Öğretmeni:12|Çevirmen:6",
+		"Miniakent Koleji": "Öğretmen:13|Edebiyat Öğretmeni:5|Hizmetli:5|Matematik Öğretmeni:5|Okul Öncesi Öğretmeni:5|İngilizce Öğretmeni:4|Beden Eğitimi Öğretmeni:2|Güvenlik Görevlisi:2|Müzik Öğretmeni:2|Rehber Öğretmen:2|Resim Öğretmeni:2",
+		"Miniakent Muhasebe": "Muhasebeci:32|Mali Müşavir:5|Finans Uzmanı:5",
+		"Miniakent Medya Yapım": "Kurgucu:17|Kameraman:17|Müzisyen:6",
+		"Miniakent Güzellik Merkezi": "Kuaför:18|Güzellik Uzmanı:13|Makyöz:9",
+		"Miniakent TV": "Kameraman:19|Ses Teknisyeni:13|Spiker:6",
+		"Miniakent Ar-Ge Merkezi": "Araştırmacı:14|Laboratuvar Teknisyeni:14|Veri Bilimci:5|Ormancı:2",
+		"Miniakent Diş Kliniği": "Diş Hekimi:13|Klinik Asistanı:13|Diş Teknisyeni:9",
+		"Miniakent Tasarım Stüdyosu": "Grafik Tasarımcı:10|Reklamcı:7|Sosyal Medya Uzmanı:7|İçerik Yazarı:7|Moda Tasarımcısı:3",
+		"Miniakent Yayınevi": "Editör:11|Redaktör:11|Çevirmen:11",
+		"Miniakent Mali Müşavirlik": "Muhasebeci:26|Mali Müşavir:6",
+		"Merkez İstasyonu": "Makinist:4|Bagaj Görevlisi:3|Bilet Gişe Görevlisi:3|Kondüktör:3|Peron Görevlisi:3|Vagon Temizlik Görevlisi:3|İstasyon Görevlisi:3|Danışma Görevlisi:2|Güvenlik Görevlisi:1|Hareket Memuru:1|Hat Bakım Ustası:1|Kasiyer:1|Makas Görevlisi:1|Muhasebeci:1",
+		"Miniakent E-Ticaret A.Ş.": "Müşteri Hizmetleri Uzmanı:16|E-Ticaret Uzmanı:11|Ürün Fotoğrafçısı:5",
+		"Miniakent Alfa Yazılım A.Ş.": "Yazılımcı:20|Yazılım Test Uzmanı:6|Siber Güvenlik Uzmanı:3",
+		"Miniakent Emniyet Müdürlüğü": "Polis:22|Trafik Polisi:5|Büro Memuru:2",
+		"Miniakent Hukuk Bürosu": "Avukat:20|Hukuk Danışmanı:7",
+		"Miniakent Adliyesi": "Zabıt Kâtibi:7|Mübaşir:5|Güvenlik Görevlisi:4|Hâkim:4|İcra Memuru:4|Savcı:3|Adli Psikolog:1",
+		"Miniakent Oyun Stüdyosu": "Oyun Geliştirici:13|Oyun Tasarımcısı:6|3B Sanatçı:6",
+		"Miniakent Bilişim Akademisi": "Bilişim Eğitmeni:12|Yazılım Eğitmeni:12",
+		"Miniakent Fotoğraf Stüdyosu": "Fotoğrafçı:10|Rötuş Uzmanı:7|Stüdyo Asistanı:7",
+		"Miniakent Reklam Ajansı": "Reklamcı:8|Grafik Tasarımcı:6|Metin Yazarı:4|Sosyal Medya Uzmanı:4|Reklam Pazarlama Sorumlusu:2",
+		"Miniakent Çeviri Bürosu": "Tercüman:18|Redaktör:6",
+		"Miniakent Ton Balığı Fabrikası": "Ton Balığı İşçisi:10|Paketleme Görevlisi:6|Soğuk Depo Görevlisi:3|Forklift Operatörü:2|Kalite Kontrol Teknisyeni:2",
+		"Miniakent Radyo": "Radyo Programcısı:9|DJ:6|Ses Teknisyeni:6",
+		"Miniakent Fabrikası 3": "Üretim İşçisi:8|Makine Operatörü:3|Paketleme Görevlisi:3|Depo Görevlisi:2|Bakım Teknisyeni:2|Forklift Operatörü:1|Kaynakçı:1|Kalite Kontrol Uzmanı:1",
+		"Miniakent Gıda Ürünleri Fabrikası": "Üretim İşçisi:9|Paketleme Görevlisi:6|Depo Görevlisi:2|Forklift Operatörü:2|Gıda Teknisyeni:2",
+		"Miniakent Fabrikası 4": "Üretim İşçisi:8|Makine Operatörü:3|Paketleme Görevlisi:3|Depo Görevlisi:2|Bakım Teknisyeni:2|Forklift Operatörü:1|Kaynakçı:1|Kalite Kontrol Uzmanı:1",
+		"Miniakent Plaza": "Temizlik Görevlisi:5|Güvenlik Görevlisi:4|Asansör Teknisyeni:2|Otopark Görevlisi:2|Resepsiyonist:2|Çaycı:2|Elektrik Ustası:2|Kurye:2|Teknik Servis Görevlisi:2",
+		"Miniakent Gazetesi": "Gazeteci:8|Muhabir:8|Editör:3|Başmuhabir:1",
+		"Miniakent Lojistik A.Ş.": "Lojistik Operasyon Uzmanı:9|Lojistik Planlama Uzmanı:6|Lojistik Uzmanı:6",
+		"Miniakent Beta Yazılım A.Ş.": "Yazılımcı:7|Mobil Uygulama Geliştirici:5|Veri Analisti:4|Yazılım Test Uzmanı:4",
+		"Miniakent Sanat Atölyesi": "Resim Sanatçısı:7|Seramik Sanatçısı:7|Heykeltıraş:4|Grafiti Ustası Yardımcısı:2|Grafiti Ustası:1",
+		"Miniakent Avukatlık Bürosu": "Avukat:9|Hukuk Danışmanı:5|Stajyer Avukat:5",
+		"Miniakent Veteriner Kliniği": "Veteriner:16",
+		"Miniakent Organizasyon": "Organizasyon Uzmanı:14",
+		"Miniakent Gösteri Sanatları Merkezi": "Oyuncu:4|Dansçı:3|Müzisyen:3|Şarkıcı:2",
+		"Miniakent Gama Yazılım A.Ş.": "Web Tasarımcı:5|Yazılımcı:5|Siber Güvenlik Uzmanı:1",
+		"Balıkçılar Kooperatifi": "Balıkçı:12",
+		"Miniakent Postanesi": "Postacı:12|Postane Memuru:2",
+		"Miniakent Veri Analitiği A.Ş.": "Veri Analisti:9|Veri Bilimci:3",
+		"Miniakent Plajı": "Cankurtaran:6|Şezlong Görevlisi:3|Gece Koruyucusu:2",
+		"Miniakent Danışmanlık": "İş Analisti:6|Yönetim Danışmanı:3",
+		"Miniakent Dans Kursu": "Dans Eğitmeni:4|Bale Eğitmeni:3|Koreograf:1|Oryantal Dans Hocası:1",
+		"Miniakent Yatırım Danışmanlığı": "Finans Analisti:5|Yatırım Danışmanı:5",
+		"Miniakent Moda Evi": "Terzi:5|Stilist:2|Moda Tasarımcısı:2",
+		"Miniakent Holding": "Kurumsal Proje Yöneticisi:3|Yönetici Asistanı:3|İdari İşler Uzmanı:3",
+		"Miniakent İnsan Kaynakları": "İşe Alım Uzmanı:4|İnsan Kaynakları Uzmanı:3",
+		"Miniakent Market": "Reyon Görevlisi:2|Depo Görevlisi:1|Kasap:1|Kurye:1|Muhasebeci:1",
+		"Miniakent Kafe": "Bulaşıkçı:1|Garson:1|Kasiyer:1|Pastacı:1",
+		"Miniakent Kamu Kafe": "Barista:2|Bulaşıkçı:1|Garson:1",
+		"Miniakent Su Sporları Merkezi": "Havuz Görevlisi:1|Su Sporları Eğitmeni:1|Sörf Eğitmeni:1|Sörfçü:1",
+		"Batı Banliyö Marketi": "Kasiyer:1|Kurye:1|Reyon Görevlisi:1",
+		"Miniakent Balıkçısı": "Balık satıcısı:1|Kasiyer:1",
+		"Miniakent Parkı": "Bahçıvan:1|Park Bekçisi:1",
+		"Soğuk Hava Deposu": "Kamyon Şoförü:1",
+		"Miniakent İskelesi": "Liman Görevlisi:1",
+		"Miniakent Lokantası": "Aşçı:1",
+		"Miniakent Haber": "Spiker:1",
+	};
 	const UCRET = [72, 96, 108, 120, 138, 150, 162, 180, 192, 210, 228, 252, 288, 324, 360, 408, 456, 504, 552];   // [0] temel; saatlik
 	const AY0 = 1792659600000, GUN = 86400000;   // 22 Ekim 2026 12:00 TR
 	const ILK = 29;   // ilk ilan günü: 20 Kasım 2026 12:00 TR
-	const KADRO = 20, BEDEL = 250;
+	const KADRO = 20, BEDEL = 250, IADESIZ = 66;   // IADESIZ: oyun_kurallari.gd ile aynı
 	const SEVIYE = [["Başlangıç", 0], ["Deneyimli", 10], ["Usta", 30], ["Efsane", 90]];   // aktif gün
 	const TUR = { eh: ["Ehliyet ve sürüş eğitimi", 17280, 5], ms: ["Mesleki sertifika", 25920, 7], ea: ["Eğitmenlik/antrenörlük sertifikası", 34560, 10],
 		me: ["Mesleki eğitim", 43200, 14], te: ["Teknik eğitim", 60480, 21], un: ["Üniversite eğitimi", 103680, 30], ie: ["İleri eğitim veya uzmanlık", 129600, 30] };
@@ -1784,15 +1876,97 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 		}
 		return { ilan, kisi: ilk };
 	}
-	// kişi başına harcama: süren ya da kazanılan başvurunun bedeli (kaybedilen iade) + kurs kayıtları (iptal iadesi eksi)
+	// KARİYER İLANLARI (kararlar 18 Kasım – 26 Aralık 2026): boş kadrolardan, gün içinde rastgele saatte; 24 saat açık, 2 kadro
+	// (biri Hemen Al ile kapanabilir), eşit kura. oyun_kurallari.gd ile AYNI hesap: biri değişirse öteki de değişir.
+	// basvuru/g<gün>/i<ilan>/<kişi> = an; "!al" = {k, t} Hemen Al. Günlük ilan sayısı (kullanıcı, 2026-12-29): ilk 10 gün 90–150, sonra 30–40.
+	const ILAN2 = 66, ILAN_ILK_GUN = 10, KILIT = 172800000, GUNLUK_BASVURU = 5, _il2 = {};
+	function ilanlar2(n) {
+		if (n < ILAN2) return [];
+		if (_il2[n]) return _il2[n];
+		const satir = [], torba = [];
+		for (const [yer, x] of Object.entries(IS_YERI)) for (const c of x.split("|")) {
+			const [m, a] = c.split(":");
+			for (let j = 0; j < +a; j++) torba.push(satir.length);
+			satir.push([yer, m, +a]);
+		}
+		const ilk = n < ILAN2 + ILAN_ILK_GUN, r = rastgele("ilan|" + n), adet = (ilk ? 90 : 30) + Math.floor(r() * (ilk ? 61 : 11)), l = [], alinan = new Set();
+		for (const x of karistir(torba, "ilan|" + n + "|sec")) {
+			if (l.length >= adet) break;
+			if (alinan.has(x)) continue;
+			alinan.add(x);
+			const t = AY0 + n * GUN + Math.floor(r() * 1440) * 60000;
+			l.push({ i: l.length, yer: satir[x][0], m: satir[x][1], a: satir[x][2], t, s: t + GUN });
+		}
+		return (_il2[n] = l);
+	}
+	const baslangicMi = (m) => M[m][3] === 0 && ["Yok", "Ehliyet"].includes(M[m][4]) && M[m][0] <= 3 && m !== "Liman Görevlisi";
+	const ilanBedel = (m) => baslangicMi(m) ? BEDEL : Math.floor(UCRET[M[m][0]] * 0.6 + 0.5) * 10;   // aylık brütün %5'i
+	const ilanAylik = (m) => UCRET[M[m][0]] * 120;   // Hemen Al: 1 aylık brüt (20 iş günü × 6 saat)
+	function ilanSart(m, alanGun, yet) {   // eksik şartın yazısı, tamamsa ""
+		if (seviye(alanGun) < M[m][3]) return SEVIYE[M[m][3]][0] + " uzmanlığı gerekir";
+		const ek = M[m][4], gerek = [];
+		if (ek === "Yok") return "";
+		if (ek.startsWith("Ehliyet")) gerek.push("eh");
+		if (m === "Ambulans Şoförü") gerek.push("ms:Ambulans Şoförü");
+		if (YTUR[ek]) gerek.push(YTUR[ek] + ":" + m);
+		gerek.push(...({ "Çocuk Gelişimi Uzmanı": ["un:cocuk"], "Biyolog": ["un:biyoloji"], "Adli Psikolog": ["un:psikoloji", "ie:adli"] }[m] || []));
+		if (!gerek.length) return "Eğitim gerekir";   // kursu henüz tanımlı değil
+		return gerek.some((x) => !(yet || {})[x]) ? ek.split(":")[0] + " gerekir" : "";
+	}
+	function ilanDurum(n, il, gunB, simdi) {
+		const kisi = [];
+		let hemen = "";
+		for (const [k, t] of Object.entries((gunB || {})["i" + il.i] || {})) {
+			if (k === "!al") hemen = (t && t.k) || "";
+			else if (t >= il.t && t < il.s) kisi.push(k);
+		}
+		kisi.sort();
+		const tohum = n + "|" + il.i, r = rastgele("bot|" + tohum), hedef = 1 + Math.floor(r() * 4), havuz = kisi.slice();
+		let sayi = kisi.length;
+		if (kisi.length <= 2) for (let j = 0; j < hedef - kisi.length; j++) {
+			havuz.push("#" + j);
+			if (simdi >= il.t + r() * GUN) sayi++;
+		}
+		const kazanan = simdi >= il.s ? karistir(havuz, "kura2|" + tohum).slice(0, hemen ? 1 : 2).filter((k) => k[0] !== "#") : [];
+		return { kisi, hemen, sayi, kazanan };
+	}
+	function ilanBasvurulari(k, basvuru) {   // başvuru sırasıyla [{n, il, at}]
+		const o = [];
+		for (const [gn, gunB] of Object.entries(basvuru || {})) {
+			const n = +gn.slice(1), l = ilanlar2(n);
+			for (const [ii, kl] of Object.entries(gunB || {})) {
+				const il = l[+ii.slice(1)], t = kl && kl[k];
+				if (il && t >= il.t && t < il.s) o.push({ n, il, at: t });
+			}
+		}
+		return o.sort((a, b) => a.at - b.at);
+	}
+	const ilanKazanilan = (k, basvuru, simdi) => ilanBasvurulari(k, basvuru)
+		.filter((x) => simdi >= x.il.s && ilanDurum(x.n, x.il, basvuru["g" + x.n], simdi).kazanan.includes(k))
+		.sort((a, b) => a.il.s - b.il.s || a.il.i - b.il.i);
+	function isYaz(eski, n, il, b) {   // önceki işler e içinde kalır (eski ayların maaşı değişmesin)
+		const o = { m: il.m, b: Math.floor(b), n, i: il.i, y: il.yer };
+		if (eski) o.e = Object.assign({}, eski.e, { ["b" + eski.b]: { m: eski.m, b: eski.b } });
+		return o;
+	}
+	function gider2(n, gunB, g) {
+		const l = ilanlar2(n);
+		for (const [ii, kl] of Object.entries(gunB || {})) {
+			const il = l[+ii.slice(1)];
+			if (il) for (const [k, t] of Object.entries(kl || {}))
+				if (k !== "!al" && t >= il.t && t < il.s) g[k] = (g[k] || 0) + ilanBedel(il.m);
+		}
+	}
+	// kişi başına harcama: başvuru bedelleri (IADESIZ gününden önce kaybedilen iade) + kurs kayıtları (iptal iadesi eksi)
 	function giderler(basvuru, gider, simdiN) {
 		const g = {};
 		for (const [gn, gunB] of Object.entries(basvuru || {})) {
 			const n = +String(gn).slice(1);
 			if (!(n >= ILK) || n > simdiN) continue;
+			if (n >= ILAN2) { gider2(n, gunB, g); continue; }
 			const s = kura(n, gunB);
 			for (const [k, b] of Object.entries(s.kisi))
-				if (n === simdiN || s.ilan[b.i].kazanan.has(k)) g[k] = (g[k] || 0) + BEDEL;
+				if (n >= IADESIZ || n === simdiN || s.ilan[b.i].kazanan.has(k)) g[k] = (g[k] || 0) + BEDEL;
 		}
 		for (const [k, l] of Object.entries(gider || {}))
 			for (const x of Object.values(l || {})) g[k] = (g[k] || 0) + (Number(x && x.n) || 0);
@@ -1885,7 +2059,7 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 	}
 	const yerAnah = (s) => String(s || "").toLowerCase().replace(/[.#$\[\]\/]/g, ",").slice(0, 80);
 	const sefUcret = (grup) => UCRET[Math.min(UCRET.length - 1, grup + 1)];
-	return { ALAN, M, UCRET, AY0, GUN, ILK, KADRO, BEDEL, SEVIYE, TUR, KURS, gunNo, gunAnah, ilanlar, kura, giderler, seviye,
+	return { ALAN, M, UCRET, AY0, GUN, ILK, KADRO, BEDEL, IADESIZ, SEVIYE, TUR, KURS, gunNo, gunAnah, ilanlar, kura, giderler, ILAN2, KILIT, GUNLUK_BASVURU, ilanlar2, ilanBedel, ilanAylik, ilanDurum, ilanSart, ilanBasvurulari, ilanKazanilan, isYaz, seviye,
 		GOREV, YOL, PANEL, gorevBul, gorevler, panelHesap, begeni, sefKazanan, yerAnah, sefUcret };
 })();
 		</script>
@@ -2065,6 +2239,9 @@ body.mk-foto #mk-cerez, body.mk-foto #kontrol, body.mk-foto #yk-ilk, body.mk-fot
 #mkb .i8 button { grid-column: 2; grid-row: 1 / span 2; padding: 8px 12px; border-radius: 12px; border: 2px solid var(--kenar); background: var(--deniz); color: #fff6e4; font-weight: 800; font-size: 11.5px; box-shadow: 0 3px 0 var(--golge); }
 #mkb .i8 button:disabled { background: var(--kum); color: #5d6680; box-shadow: none; cursor: default; }
 #mkb .i8.secili { border-color: #2fa35a; }
+#mkb .i8.iki small { grid-column: 1 / -1; }
+#mkb .i8 .dg { grid-column: 1 / -1; display: flex; gap: 8px; margin-top: 6px; }
+#mkb .i8 .dg button { flex: 1; }
 #mkb .kadro { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; padding-top: 10px; border-top: 2px dashed var(--kum); }
 #mkb .kadro b { font-size: 12px; }
 #mkb .kadro p { grid-column: 1; margin: 0; font-size: 10.5px; color: var(--soluk); line-height: 1.4; }
@@ -2876,18 +3053,47 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		return h;
 	}
 	let kurslarAcik = false;
+	// Kariyer ilanları (uygulamadaki _ilan2_ciz ile aynı düzen)
+	let ilanHepsi = false;
+	function ilan2Ciz(v, M8, now, n, K, para) {
+		const ki = v.is[K], kilit = ki && ki.y ? Math.max(0, ki.b + M8.KILIT - now) : 0, uz = v.uzm[K] || {};
+		let h = "";
+		if (kilit) for (const x of M8.ilanKazanilan(K, v.basvuru, now)) if (x.il.s >= ki.b && !(x.n === ki.n && x.il.i === ki.i))
+			h += `<div class="kutu"><p class="bilgi">${esc(x.il.m)} · ${esc(x.il.yer)} ilanını da kazandın. Bu işi seçersen şimdiki işinden ayrılırsın.</p><div class="ikili"><button class="evet" data-issec="${x.n}|${x.il.i}">Bu işi seç</button></div></div>`;
+		const benimB = M8.ilanBasvurulari(K, v.basvuru), bugun = benimB.filter((x) => M8.gunNo(x.at) === n).length, son = benimB.filter((x) => now < x.il.s + M8.GUN);
+		if (son.length) h += `<div class="bolum">Başvuruların</div>` + son.map((x) => `<div class="kutu"><div class="satir"><span>${esc(x.il.m)} · ${esc(x.il.yer)}</span><b>${now < x.il.s ? `Sonuç ${sure(x.il.s - now)} sonra`
+			: M8.ilanDurum(x.n, x.il, v.basvuru["g" + x.n], now).kazanan.includes(K) ? "Kazandın" : "Kura sana çıkmadı"}</b></div></div>`).join("");
+		h += `<div class="bolum">İş ilanları</div><p class="bilgi">${kilit ? `İşe yeni girdin. ${sure(kilit)} sonra başka ilana başvurabilirsin.` : `Bugün ${bugun} / ${M8.GUNLUK_BASVURU} başvuru · başvuru bedeli geri verilmez`}</p>`;
+		const uygun = [], oteki = [], calisan = (il) => Object.values(v.is).filter((r) => r && r.y === il.yer && r.m === il.m).length;
+		for (const g of [n - 1, n]) for (const il of M8.ilanlar2(g)) {
+			if (now < il.t || now >= il.s || calisan(il) >= il.a || (ki && ki.y === il.yer && ki.m === il.m)) continue;
+			const eksik = M8.ilanSart(il.m, Object.keys(uz["a" + M8.M[il.m][1]] || {}).length, v.yet);
+			(eksik ? oteki : uygun).push([g, il, eksik]);
+		}
+		const kart = ([g, il, eksik]) => {
+			const m = M8.M[il.m], d = M8.ilanDurum(g, il, v.basvuru["g" + g], now), ben = d.kisi.includes(K), bedel = M8.ilanBedel(il.m), hemen = M8.ilanAylik(il.m);
+			return `<div class="i8 iki ${ben ? "secili" : ""}"><b>${esc(il.m)}</b><span class="fiyat">Saatlik ${papel(M8.UCRET[m[0]])}</span><small>${esc(il.yer)} · ${esc(M8.ALAN[m[1]])}</small>
+				<small>${d.sayi} başvuru · ${d.hemen ? 1 : 2} kadro · kalan ${sure(il.s - now)}</small>${eksik ? `<small>${esc(eksik)}</small>`
+				: `<div class="dg"><button data-ib="${g}|${il.i}" ${ben || kilit || bugun >= M8.GUNLUK_BASVURU || para < bedel ? "disabled" : ""}>${ben ? "Başvurdun" : "Başvur · " + papel(bedel)}</button><button data-ih="${g}|${il.i}" ${d.hemen || kilit || para < hemen ? "disabled" : ""}>${d.hemen ? "Alındı" : "Hemen Al · " + papel(hemen)}</button></div>`}</div>`;
+		};
+		const sirala = (a, b) => a[1].s - b[1].s;
+		h += uygun.length ? uygun.sort(sirala).map(kart).join("") : `<p class="bilgi">Şu an başvurabileceğin ilan yok. İlanlar gün içinde farklı saatlerde çıkar.</p>`;
+		h += `<button class="k-ac" data-ilanhepsi="1"><span>Şartını karşılamadığın ilanlar (${oteki.length})</span><span>${ilanHepsi ? "▴" : "▾"}</span></button>`;
+		return h + (ilanHepsi ? oteki.sort(sirala).map(kart).join("") : "");
+	}
 	function ilan802() {
 		const v = m8(), M8 = window.M802;
 		if (!v) return `<p class="bilgi">Yükleniyor…</p>`;
 		const now = miniakentSimdi(), n = M8.gunNo(now), K = v.K, il = M8.ilanlar(n), e = bilgi && bilgi.ekonomi;
 		const para = e ? e.bakiye : 0, benim = v.is[K], s = M8.kura(n, v.basvuru["g" + n]), bas = s.kisi[K];
 		let h = "";
-		const dun = v.basvuru["g" + (n - 1)], sd = dun && M8.kura(n - 1, dun), db = sd && sd.kisi[K];   // dünün sonucu
+		if (n >= M8.ILAN2) h += ilan2Ciz(v, M8, now, n, K, para);
+		const dun = n - 1 < M8.ILAN2 && v.basvuru["g" + (n - 1)], sd = dun && M8.kura(n - 1, dun), db = sd && sd.kisi[K];   // dünün sonucu
 		if (db) h += `<div class="kutu"><p class="bilgi">${sd.ilan[db.i].kazanan.has(K)
 			? `<b>${esc(M8.ilanlar(n - 1)[db.i])}</b> ilanını kazandın.`
-			: `<b>${esc(M8.ilanlar(n - 1)[db.i])}</b> ilanında kura sana çıkmadı. ${papel(M8.BEDEL)} geri verildi.`}</p></div>`;
-		if (!benim) {
-			h += `<div class="bolum">Başlangıç ilanları</div><p class="bilgi">Kalan süre ${sure(M8.AY0 + (n + 1) * M8.GUN - now)} · başvuru ${papel(M8.BEDEL)} · kazanamazsan geri verilir</p>`;
+			: `<b>${esc(M8.ilanlar(n - 1)[db.i])}</b> ilanında kura sana çıkmadı.${n - 1 >= M8.IADESIZ ? "" : ` ${papel(M8.BEDEL)} geri verildi.`}`}</p></div>`;
+		if (!benim && n < M8.ILAN2) {
+			h += `<div class="bolum">Başlangıç ilanları</div><p class="bilgi">Kalan süre ${sure(M8.AY0 + (n + 1) * M8.GUN - now)} · başvuru ${papel(M8.BEDEL)} · geri verilmez</p>`;
 			il.forEach((m, i) => {
 				const r = M8.M[m], kac = s.ilan[i].basvuran.length, ehl = r[2] === 2 && !v.yet.eh, ben = bas && bas.i === i;
 				const yaz = ben ? "Başvurdun" : ehl ? "Ehliyet gerekir" : "Başvur";
@@ -3191,6 +3397,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 			try { localStorage.setItem("mkb_sekme", ad); } catch (e) {}
 		}
 		sayfaAd = ad; kostumAcik = false; binaTum = {};
+		window.miniakentEkran("kart_" + ad);
 		if (ayarlarAcik) ayarlarAc(false);   // kart, profil ve "Şu an şehirde" aynı anda açık kalmaz (kullanıcı, 2026-11-17)
 		if (sehirdeAcik) sehirdeAc(false);
 		$("mkb-pano").classList.toggle("ustten", S8 && ad === "panel");   // Panel üstten iner (kullanıcı, 2026-11-25)
@@ -3260,7 +3467,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		} else if (window.miniakentFoto) window.miniakentFoto("bitir");
 		arayuz();
 	};
-	$("mkb-foto").addEventListener("click", () => fotoKipAc(true));
+	$("mkb-foto").addEventListener("click", () => { window.miniakentEkran("foto"); fotoKipAc(true); });
 	$("mkb-fk-kapat").addEventListener("click", () => fotoKipAc(false));
 	$("mkb-fo-kapat").addEventListener("click", () => fotoKipAc(false));
 	$("mkb-fk-adlar").addEventListener("click", (e) => {
@@ -3511,6 +3718,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 	// kapanırken sağa kayar, sonra gizlenir. "Şu an şehirde" açıkken açılırsa o kapanır.
 	let ayarlarAcik = false;
 	function ayarlarAc(ac) {
+		if (ac && !ayarlarAcik) window.miniakentEkran("ayarlar");
 		ayarlarAcik = ac;
 		const a = $("mkb-ayarlar");
 		$("mkb-disli").setAttribute("aria-expanded", String(ac));
@@ -3629,6 +3837,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 	const sehirdeAc = (ac) => {
 		if (ac && ayarlarAcik) ayarlarAc(false);
 		if (ac && sayfaAd) kapat();   // kart, profil ve bu panel aynı anda açık kalmaz (kullanıcı, 2026-11-17)
+		if (ac && !sehirdeAcik) window.miniakentEkran("su_an_sehirde");
 		sehirdeAcik = ac;
 		$("mkb-sehirde").classList.toggle("acik", ac);
 		$("mkb-sehirde").setAttribute("aria-hidden", String(!ac));
@@ -3673,7 +3882,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		$("mkb-favori-p").classList.toggle("acik", a);
 		$("mkb-favori-p").setAttribute("aria-hidden", String(!a));
 		$("mkb-favori").setAttribute("aria-expanded", String(a));
-		if (a) favoriCiz();
+		if (a) { window.miniakentEkran("favoriler"); favoriCiz(); }
 	}
 	// Panel rozeti (kullanıcı, 2026-11-25): biten görevlerin sonucu + o gün çıkan yeni görevler; Panel açılınca sıfırlanır
 	function panelGorulen() { try { return JSON.parse(localStorage.getItem("m802_panel_gor") || "{}"); } catch (e) { return {}; } }
@@ -3799,9 +4008,16 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		else if (d.al || d.basvur) onay(d.al ? "al" : "basvur", d.al || d.basvur);
 		// Test802 (2026-11-20): başvuru, kurs
 		else if (d.kurslar) { kurslarAcik = !kurslarAcik; ciz(); }
+		else if (d.ilanhepsi) { ilanHepsi = !ilanHepsi; ciz(); }
+		else if ((d.ib || d.ih || d.issec) && m8()) {
+			const M8 = window.M802, [n, i] = (d.ib || d.ih || d.issec).split("|").map(Number), il = M8.ilanlar2(n)[i];
+			if (d.issec) window.m802IsSec(n, il).then(ciz);
+			else if (d.ib) onay802(il.m, papel(M8.ilanBedel(il.m)) + " ödenecek. İlan bitince kura çekilir; başvuru bedeli geri verilmez.", "Başvur", false, () => window.m802IlanBasvur(n, i));
+			else onay802(il.m, papel(M8.ilanAylik(il.m)) + " ödenecek ve iş hemen senin olacak.", "Hemen Al", false, () => window.m802HemenAl(n, il));
+		}
 		else if (d.b802 !== undefined && m8()) {
 			const M8 = window.M802, m = M8.ilanlar(M8.gunNo(miniakentSimdi()))[+d.b802], para = bilgi && bilgi.ekonomi ? bilgi.ekonomi.bakiye : 0;
-			onay802(m, papel(M8.BEDEL) + " ödenecek. Kura gün bitince çekilir; kazanamazsan geri verilir. Bugün yalnız bir ilana başvurabilirsin.",
+			onay802(m, papel(M8.BEDEL) + " ödenecek. Kura gün bitince çekilir; başvuru bedeli geri verilmez. Bugün yalnız bir ilana başvurabilirsin.",
 				"Başvur", para < M8.BEDEL, () => window.m802Basvur(+d.b802));
 		}
 		else if (d.k802 && m8()) {
@@ -3998,6 +4214,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 	}
 	function sohbetAc(ac) {
 		if (ac) {
+			window.miniakentEkran("sohbet");
 			if (sayfaAd) kapat();
 			if (ayarlarAcik) ayarlarAc(false);
 			if (sehirdeAcik) sehirdeAc(false);
@@ -4208,7 +4425,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		</script>
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"mainPack":"test803/index-803-v202612290602.pck","fileSizes":{"test803/index-803-v202612290602.pck":11746368,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"mainPack":"test803/index-803-v202612292154.pck","fileSizes":{"test803/index-803-v202612292154.pck":11873476,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
