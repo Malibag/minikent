@@ -3,7 +3,7 @@
 	<head>
 <base href="../">
 <meta name="robots" content="noindex, nofollow">
-<script>window.miniakentTest = true; window.miniakent802 = true; window.miniakentVeriDal = "t803/";</script>
+<script>window.miniakentTest = true; window.miniakent802 = true; window.miniakentVeriDal = "t803/"; window.miniakentGorevYol = "test803/gorev/";</script>
 		<!-- Oyuncu sistemi canlıda (kullanıcı, 2026-11-11): yeni panel, giriş/kayıt, Kontrolü Al, kıyafet (kayıt yeri "kiyafet").
 		Test sayfası bu dosyadan üretilir; kendi ayarlarını (kiyafet_deneme, miniakentTest) bu betikten önce verir. -->
 		<script>window.miniakentKontrolDeneme = true; window.miniakentBeta = true; window.miniakentKiyafetYol = window.miniakentKiyafetYol || "kiyafet";
@@ -874,11 +874,12 @@ try {
 			const v = { is: {}, uzm: {}, basvuru: {}, gider: {}, kurs: null, yet: {}, panel: {}, favori: {} }, gelen = new Set();
 			const YUK = 8;   // dinlenen kayıt sayısı
 			const yay = () => {
-				const oyun = { is: {}, uzm: {}, gider: M8.giderler(v.basvuru, v.gider, M8.gunNo(miniakentSimdi())) };
+				const oyun = { is: {}, uzm: {}, gider: M8.giderler(v.basvuru, v.gider, M8.gunNo(miniakentSimdi()), v.is) };
+				const ucretAlan = (r) => { const m = M8.isBilgi(r); return m ? [M8.isUcret(r), m[1], m[0]] : r.c ? [72, -1, 0] : null; };   // c: işten çıkarıldı, temel ücret
 				for (const [k, r] of Object.entries(v.is)) {
-					const m = M8.isBilgi(r);
-					if (m) oyun.is[k] = { b: r.b / 1000, u: M8.UCRET[m[0]], a: m[1] };
-					if (m && r.e) oyun.is[k].o = Object.values(r.e).map((x) => [x.b / 1000, M8.isBilgi(x)]).filter((x) => x[1]).map(([b, i]) => [b, M8.UCRET[i[0]], i[1]]).sort((a, b) => a[0] - b[0]);   // önceki işler
+					const m = ucretAlan(r);
+					if (m) oyun.is[k] = { b: r.b / 1000, u: m[0], a: m[1], g: m[2] };
+					if (m && r.e) oyun.is[k].o = Object.values(r.e).map((x) => [x.b / 1000, ucretAlan(x)]).filter((x) => x[1]).map(([b, i]) => [b, i[0], i[1]]).sort((a, b) => a[0] - b[0]);   // önceki işler
 				}
 				for (const [k, r] of Object.entries(v.uzm)) {
 					oyun.uzm[k] = {};
@@ -887,7 +888,31 @@ try {
 				window.miniakent802Veri = JSON.stringify(oyun);
 				window.m802 = Object.assign({ K: K, gider: oyun.gider, hazir: gelen.size >= YUK }, v);
 				window.m802Surum = (window.m802Surum || 0) + 1;
+				window.m802BenSurum = window.m802Surum;
 			};
+			// Ev, mülk, banka, işletme (kullanıcı, 2026-12-31; scripts/varlik.gd, varlik_defter.gd): hesabı oyun yapar. Sayfa ortak
+			// defteri (defter/<id>) ve haftalık listeyi (ozet/<k>) dinleyip oyuna verir, oyunun yazdıklarını kaydeder.
+			let defterYeni = {}, ozet = {}, defterVar = false, ozetVar = false;
+			window.m802DefterAl = () => { const j = Object.keys(defterYeni).length ? JSON.stringify(defterYeni) : ""; defterYeni = {}; return j; };
+			window.m802Ben = () => {
+				const r = v.is[K] || null, bugun = M8.gunAnah(miniakentSimdi());
+				const ekip = r && r.rb ? Object.entries(v.is).filter(([k, x]) => k !== K && x && x.y === r.y && !x.c).map(([k, x]) => [k, x.m || "", Object.values(v.uzm[k] || {}).some((a) => a && a[bugun])]) : [];
+				return JSON.stringify({ k: K, hazir: gelen.size >= YUK && defterVar && ozetVar, gider: v.gider[K] || {}, is: r, yet: v.yet, uzm: v.uzm[K] || {}, ekip: ekip, ozet: ozet });
+			};
+			const zamanli = (x) => x && x[".sv"] ? serverTimestamp() : x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).map(([a, b]) => [a, zamanli(b)])) : x;
+			window.m802Yaz = (j) => update(ref(db), Object.fromEntries(Object.entries(JSON.parse(j)).map(([y, x]) => [P + y, zamanli(x)]))).catch((e) => console.warn("varlik", e));
+			window.m802Anahtar = () => push(ref(db, P + "defter")).key;
+			get(ref(db, P + "defter")).then((s) => {
+				defterYeni = s.val() || {};
+				defterVar = true; window.m802BenSurum = (window.m802BenSurum || 0) + 1;
+				let son = 0;
+				for (const x of Object.values(defterYeni)) son = Math.max(son, +x.t || 0);
+				onChildAdded(query(ref(db, P + "defter"), orderByChild("t"), startAt(Math.max(1, son - 60000))), (c) => { const x = c.val(); if (x && x.t) defterYeni[c.key] = x; });
+				// kendi kaydının sunucu zamanı kesinleşince yeniden gelir; kural reddederse geri alınır
+				onChildChanged(query(ref(db, P + "defter"), orderByChild("t"), startAt(Math.max(1, son - 60000))), (c) => { defterYeni[c.key] = c.val(); });
+				onChildRemoved(query(ref(db, P + "defter"), orderByChild("t"), startAt(Math.max(1, son - 60000))), (c) => { defterYeni[c.key] = { sil: 1 }; });
+			}).catch((e) => console.warn("defter", e));
+			onValue(ref(db, P + "ozet"), (s) => { ozet = s.val() || {}; ozetVar = true; window.m802BenSurum = (window.m802BenSurum || 0) + 1; }, (e) => { console.warn("ozet", e); ozetVar = true; });
 			let isleniyor = false;
 			const isle = async () => {
 				if (gelen.size < YUK || isleniyor) return;
@@ -908,7 +933,13 @@ try {
 					const donus = M8.gorevBitti(v.is[K], now);
 					if (donus) await set(ref(db, P + "is/" + K), donus);
 					const suAn = donus || v.is[K], kaz = M8.ilanKazanilan(K, v.basvuru, now).find((x) => !suAn || x.il.s >= suAn.b + (suAn.d ? 0 : M8.KILIT));
-					if (kaz) await set(ref(db, P + "is/" + K), M8.isYaz(suAn, kaz.n, kaz.il, kaz.il.s));
+					// 1c) sürpriz işten çıkarılma: haberden sonra işi biten (ya da yeni işe geçen) tazminat alır
+					const eko = (window.miniakentKarakterBilgi || {}).ekonomi, oran = eko ? (1 + ((+eko.kidem || 0) + (+eko.ustalik || 0)) / 100) * M8.zam(now) : 0;
+					const ck = M8.cikis(suAn, K, v.uzm[K], now), ckT = ck && (kaz && kaz.il.s < ck.t ? (kaz.il.s >= ck.haber ? kaz.il.s : 0) : ck.t <= now ? ck.t : 0);
+					if (ckT && !oran) { isleniyor = false; return; }   // maaş çarpanı daha gelmedi, sonraki turda
+					if (ckT) await update(ref(db), { [P + "is/" + K]: kaz && kaz.il.s < ck.t ? M8.isYaz(suAn, kaz.n, kaz.il, kaz.il.s) : M8.cikisYaz(suAn, ck.t),
+						[P + "gider/" + K + "/t" + suAn.b]: { n: -M8.tazminat(suAn, ckT, oran), ne: "tazminat", t: serverTimestamp() } });
+					else if (kaz) await set(ref(db, P + "is/" + K), M8.isYaz(suAn, kaz.n, kaz.il, kaz.il.s));
 					// 2) kariyer alanı uzmanlığı: kadroluyken gerçek günün ilk girişi
 					const ki = v.is[K], km = M8.isBilgi(ki);
 					if (km && ki.b <= now && !((v.uzm[K] || {})["a" + km[1]] || {})[bugun])
@@ -922,9 +953,10 @@ try {
 					}
 					// 4) Panel: süresi dolan görevin sonucu (bir kez yazılır; kural: bitiş anından sonra)
 					for (const [id, o] of Object.entries(v.panel || {}))
-						if (o && !o.r && +o.bit <= now - 2000) {
-							const h = M8.olaySonuc(id, o);
-							await set(ref(db, P + "panel/" + K + "/" + id + "/r"), { ok: h.ok, bg: h.bg, p: h.p });
+						if (o && !o.r && +o.bit <= now - 2000 && oran) {
+							const h = M8.olaySonuc(id, o), ek = M8.kariyerEk(ki, oran, M8.kariyer(v.panel, v.uzm[K], now).s), y = { [P + "panel/" + K + "/" + id + "/r"]: { ok: h.ok, bg: h.bg, p: h.p } };
+							if (ek) y[P + "gider/" + K + "/k" + id] = { n: -ek, ne: "kariyer", t: serverTimestamp() };   // maaş eki
+							await update(ref(db), y);
 						}
 				} catch (e) { console.warn("802", e); }
 				isleniyor = false;
@@ -946,7 +978,7 @@ try {
 				const id = push(ref(db, P + "panel/" + K)).key;
 				return set(ref(db, P + "panel/" + K + "/" + id), { s: s, c: c, b: serverTimestamp(), bit: miniakentSimdi() + g[4] * 60000, h: Math.max(-50, Math.min(50, Math.round(hz || 0))),
 					e: Math.max(-50, Math.min(50, Math.round(e || 0))), u: Math.max(0, Math.min(15, +u || 0)) })
-					.then(() => { if (window.miniakentPanelEnerji) window.miniakentPanelEnerji(y[2]); })
+					.then(() => { if (window.miniakentPanelEnerji) window.miniakentPanelEnerji(M8.olayEnerji(s, c)); })
 					.catch((x) => console.warn("panel", x));
 			};
 			// Favoriler hesaba bağlı (kullanıcı, 2026-11-25): kullanici/<karakter>/favori/<ad> = true
@@ -954,13 +986,13 @@ try {
 			window.m802Basvur = (i) => set(ref(db, P + "basvuru/g" + M8.gunNo(miniakentSimdi()) + "/i" + i + "/" + K), serverTimestamp());
 			window.m802IlanBasvur = (n, key) => set(ref(db, P + "basvuru/g" + n + "/" + key + "/" + K), serverTimestamp());
 			window.m802HemenAl = (n, il) => update(ref(db), { [P + "basvuru/g" + n + "/i" + il.i + "/!al"]: { k: K, t: serverTimestamp() },
-				[P + "gider/" + K + "/h" + n + "_" + il.i]: { n: M8.ilanAylik(il.m), ne: "hemen al", t: serverTimestamp() },
+				[P + "gider/" + K + "/h" + n + "_" + il.i]: { n: M8.ilanAylik(il, miniakentSimdi()), ne: "hemen al", t: serverTimestamp() },
 				[P + "is/" + K]: M8.isYaz(v.is[K], n, il, miniakentSimdi() - 3000) });
 			window.m802IsSec = (n, il) => set(ref(db, P + "is/" + K), M8.isYaz(v.is[K], n, il, miniakentSimdi() - 3000));
 			window.m802KursBasla = (id) => {
 				const kr = M8.KURS.find((x) => x[0] === id);
 				if (!kr || v.kurs) return Promise.resolve();
-				const u = M8.TUR[kr[2]][1], gid = push(ref(db, P + "gider/" + K)).key;
+				const u = M8.kursUcret(kr[2], miniakentSimdi()), gid = push(ref(db, P + "gider/" + K)).key;
 				return update(ref(db), { [P + "kurs/" + K]: { y: id, b: serverTimestamp(), u: u, g: { [M8.gunAnah(miniakentSimdi())]: true } },
 					[P + "gider/" + K + "/" + gid]: { n: u, ne: "kurs", t: serverTimestamp() } });
 			};
@@ -1710,7 +1742,7 @@ body.gece #kontrol { --zemin: #22304f; --alan: #2c3b5e; --yazi: #fbe9cb; --soluk
 if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyken hiç kurulmaz (kullanıcı, 2026-11-26)
 	const ALAN = ["Temizlik ve tesis hizmetleri", "Yiyecek ve içecek", "Konaklama ve turizm", "Perakende ve satış", "Ulaşım, lojistik ve depo", "Üretim ve fabrika", "İnşaat ve yapı", "Tarım, balıkçılık ve hayvanlar", "Güvenlik ve kamu düzeni", "Sağlık", "Hukuk ve adalet", "Finans, bankacılık ve sigorta", "Büro, yönetim ve insan kaynakları", "Eğitim", "Spor ve fitness", "Sanat, müzik ve sahne", "Medya, yayıncılık ve dil", "Tasarım, reklam ve pazarlama", "Bilişim ve yazılım", "Mühendislik, enerji ve Ar-Ge", "Güzellik, bakım ve moda"];
 	// ad: [maaş grubu, kariyer alanı no, başlangıç ilanı (0 değil · 1 uygun · 2 ehliyet şartıyla), minimum uzmanlık (0–3; −1 açık), ek yeterlilik]
-	const M = {"Oyuncu":[8,15,0,1,"Yok"],"Dansçı":[8,15,0,1,"Yok"],"Temizlik Görevlisi":[1,0,1,0,"Yok"],"Temizlikçi":[1,0,1,0,"Yok"],"Hizmetli":[1,0,1,0,"Yok"],"Sokak Temizlik Görevlisi":[1,0,0,0,"Yok"],"Çöp Toplama Görevlisi":[1,0,0,0,"Yok"],"Bulaşıkçı":[1,1,1,0,"Yok"],"Komi":[1,1,1,0,"Yok"],"Çaycı":[1,1,1,0,"Yok"],"Kantinci":[1,1,0,0,"Özel kadro"],"Vagon Temizlik Görevlisi":[1,0,1,0,"Yok"],"Çamaşırhane Görevlisi":[1,0,1,0,"Yok"],"Şezlong Görevlisi":[1,2,1,0,"Yok"],"Otopark Görevlisi":[1,4,1,0,"Yok"],"Paketleme Görevlisi":[1,5,1,0,"Yok"],"İnşaat Çırağı":[1,6,1,0,"Yok"],"Stajyer Avukat":[1,10,0,0,"Eğitim"],"Stajyer Hemşire":[1,9,0,0,"Birden fazla şart"],"Grafiti Ustası Yardımcısı":[1,15,1,0,"Yok"],"Sokak Müzisyeni":[1,15,0,0,"Yok"],"Sokak Şarkıcısı":[1,15,0,0,"Yok"],"Sokak Dansçısı":[1,15,0,0,"Yok"],"Profesyonel Boğulan":[1,14,0,0,"Yok"],"Bellboy":[2,2,1,0,"Yok"],"Valeci":[2,2,2,0,"Ehliyet"],"Bagaj Görevlisi":[2,4,1,0,"Yok"],"Peron Görevlisi":[2,4,1,0,"Yok"],"Kat Görevlisi":[2,2,1,0,"Yok"],"Reyon Görevlisi":[2,3,1,0,"Yok"],"Kasiyer":[2,3,1,0,"Yok"],"Garson":[2,1,1,0,"Yok"],"Barista":[2,1,1,0,"Yok"],"Büfeci":[2,1,1,0,"Yok"],"Kokoreççi":[2,1,0,0,"Yok"],"Balık satıcısı":[2,3,1,0,"Yok"],"Çiçekçi":[2,3,0,0,"Yok"],"Danışma Görevlisi":[2,12,1,0,"Yok"],"Havuz Görevlisi":[2,2,1,0,"Yok"],"Spa Görevlisi":[2,20,1,0,"Yok"],"Sıpa Görevlisi":[2,7,0,0,"Yok"],"Kurye":[2,4,2,0,"Ehliyet"],"Postacı":[2,4,1,0,"Yok"],"Bekçi":[2,8,1,0,"Yok"],"Park Bekçisi":[2,8,1,0,"Yok"],"Gece Koruyucusu":[2,8,1,0,"Yok"],"Makas Görevlisi":[2,4,1,0,"Yok"],"İnşaat İşçisi":[2,6,1,0,"Yok"],"Spor Salonu Resepsiyonisti":[2,14,1,0,"Yok"],"Animatör":[2,15,1,0,"Yok"],"Manav":[2,3,1,0,"Yok"],"Üretim İşçisi":[3,5,1,0,"Yok"],"Depo Görevlisi":[3,4,1,0,"Yok"],"Soğuk Depo Görevlisi":[3,4,1,0,"Yok"],"Liman İşçisi":[3,4,1,0,"Yok"],"Ton Balığı İşçisi":[3,5,1,0,"Yok"],"Palamar Görevlisi":[3,4,1,0,"Yok"],"Liman Görevlisi":[3,4,0,0,"Yok"],"Güvenlik Görevlisi":[3,8,0,0,"Sertifika"],"Banka Gişe Görevlisi":[3,11,1,0,"Yok"],"Bilet Gişe Görevlisi":[3,4,1,0,"Yok"],"Çağrı Merkezi Görevlisi":[3,12,1,0,"Yok"],"Bahçıvan":[3,7,1,0,"Yok"],"Çiftçi":[3,7,0,0,"Yok"],"Balıkçı":[3,7,0,0,"Yok"],"Ormancı":[3,7,0,0,"Eğitim"],"Kasap":[3,1,0,0,"Mesleki eğitim"],"Pastacı":[3,1,0,0,"Mesleki eğitim"],"Barmen":[3,1,1,0,"Yok"],"Resepsiyonist":[3,2,1,0,"Yok"],"Rezervasyon Görevlisi":[3,2,1,0,"Yok"],"Betoncu":[3,6,1,0,"Yok"],"Kalıpçı":[3,6,1,0,"Yok"],"Puantör":[3,6,1,0,"Yok"],"İnşaat Ustası":[4,6,0,1,"Yok"],"Duvar Ustası":[4,6,0,1,"Yok"],"Tesisat Ustası":[4,6,0,1,"Yok"],"Mekanik Tesisat Ustası":[4,6,0,1,"Mesleki sertifika"],"Elektrik Ustası":[4,6,0,1,"Mesleki sertifika"],"Hat Bakım Ustası":[4,4,0,1,"Yok"],"Demirci":[4,6,0,1,"Yok"],"Kaynakçı":[4,5,0,1,"Mesleki sertifika"],"Terzi":[4,20,0,1,"Yok"],"Terzi ve Eğitmen":[4,20,0,2,"Yok"],"Kuaför":[4,20,0,0,"Mesleki eğitim"],"Makyöz":[4,20,0,0,"Mesleki eğitim"],"Masör":[4,20,0,0,"Mesleki eğitim"],"Bisiklet Tamircisi":[4,4,0,1,"Yok"],"Kamyon Şoförü":[4,4,0,0,"Ehliyet"],"Tır Şoförü":[4,4,0,0,"Birden fazla şart"],"Balık Kamyonu Şoförü":[4,4,0,0,"Ehliyet"],"Ambulans Şoförü":[4,4,0,0,"Ehliyet + ilk yardım/ambulans kullanma sertifikası"],"Kondüktör":[4,4,0,1,"Yok"],"Aşçı":[4,1,0,1,"Yok"],"Teknik Servis Görevlisi":[4,0,0,1,"Yok"],"Grafiti Ustası":[4,15,0,1,"Yok"],"Protez Tırnak Uzmanı":[4,20,0,1,"Yok"],"Güzellik Uzmanı":[4,20,0,0,"Mesleki eğitim"],"İstasyon Görevlisi":[4,4,0,1,"Yok"],"Hareket Memuru":[4,4,0,1,"Yok"],"Forklift Operatörü":[5,4,0,1,"Sertifika"],"Makine Operatörü":[5,5,0,1,"Mesleki sertifika"],"Vinç Operatörü":[5,6,0,1,"Sertifika"],"Rıhtım Vinci Operatörü":[5,4,0,1,"Sertifika"],"Ekskavatör Operatörü":[5,6,0,1,"Sertifika"],"Makinist":[5,4,0,2,"Birden fazla şart"],"Asansör Teknisyeni":[5,0,0,0,"Teknik eğitim"],"Bakım Teknisyeni":[5,5,0,0,"Teknik eğitim"],"Ses Teknisyeni":[5,16,0,0,"Yok"],"Laboratuvar Teknisyeni":[5,19,0,0,"Eğitim"],"Gıda Teknisyeni":[5,5,0,0,"Teknik eğitim"],"Kalite Kontrol Teknisyeni":[5,5,0,0,"Teknik eğitim"],"Diş Teknisyeni":[5,9,0,0,"Eğitim"],"Laborant":[5,9,0,0,"Birden fazla şart"],"Cankurtaran":[5,8,0,0,"Sertifika"],"Su Sporları Eğitmeni":[5,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Sörf Eğitmeni":[5,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Sörfçü":[5,14,0,1,"Yok"],"Tur Rehberi":[5,2,0,0,"Sertifika"],"Turizm Rehberi":[5,2,0,0,"Sertifika"],"Stüdyo Asistanı":[5,16,0,0,"Yok"],"Arşiv Görevlisi":[5,12,0,0,"Yok"],"Sekreter":[6,12,0,1,"Yok"],"Büro Memuru":[6,12,0,1,"Yok"],"Postane Memuru":[6,4,0,1,"Yok"],"Veznedar":[6,11,0,1,"Yok"],"Tıbbi Sekreter":[6,12,0,0,"Mesleki eğitim"],"Zabıt Kâtibi":[6,10,0,0,"Birden fazla şart"],"Mübaşir":[6,10,0,0,"Birden fazla şart"],"İcra Memuru":[6,10,0,0,"Birden fazla şart"],"Yönetici Asistanı":[6,12,0,1,"Yok"],"Klinik Asistanı":[6,9,0,0,"Mesleki eğitim"],"Müşteri Temsilcisi":[6,3,0,1,"Yok"],"Müşteri Hizmetleri Uzmanı":[6,3,0,1,"Yok"],"Rezervasyon Uzmanı":[6,2,0,1,"Yok"],"Seyahat Danışmanı":[6,2,0,1,"Yok"],"Satış Uzmanı":[6,3,0,1,"Yok"],"Konsiyerj":[6,2,0,2,"Yok"],"Reklam ve Pazarlama Personeli":[6,17,0,0,"Yok"],"Banka Memuru":[6,11,0,1,"Yok"],"Gümrük Memuru":[6,4,0,1,"Yok"],"Stilist":[6,20,0,2,"Yok"],"Polis":[7,8,0,0,"Birden fazla şart"],"Trafik Polisi":[7,8,0,0,"Birden fazla şart"],"Zabıta":[7,8,0,0,"Yok"],"Paramedik":[7,9,0,0,"Birden fazla şart"],"Acil Tıp Teknisyeni":[7,9,0,0,"Birden fazla şart"],"Anestezi Teknikeri":[7,9,0,0,"Birden fazla şart"],"Hemşire Yardımcısı":[7,9,0,0,"Mesleki eğitim"],"Vardiya Amiri":[7,5,0,2,"Yok"],"Yoga Eğitmeni":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Pilates Eğitmeni":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Fitness Eğitmeni":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Spor Hocası":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Dans Eğitmeni":[9,15,0,2,"Yok"],"Bale Eğitmeni":[9,15,0,2,"Yok"],"Bilişim Eğitmeni":[8,13,0,0,"Yok"],"Taekwondocu":[8,14,0,2,"Yok"],"Voleybol Oyuncusu":[8,14,0,2,"Yok"],"At Antrenörü":[8,7,0,1,"Yok"],"Kameraman":[8,16,0,1,"Yok"],"Fotoğrafçı":[8,16,0,1,"Yok"],"Ürün Fotoğrafçısı":[8,17,0,1,"Yok"],"Rötuş Uzmanı":[8,17,0,1,"Yok"],"Ressam":[8,15,0,1,"Yok"],"Resim Sanatçısı":[8,15,0,1,"Yok"],"Seramik Sanatçısı":[8,15,0,1,"Yok"],"Heykeltıraş":[8,15,0,1,"Yok"],"DJ":[8,15,0,1,"Yok"],"Müzisyen":[8,15,0,1,"Yok"],"Gitarist":[8,15,0,1,"Yok"],"Solist":[8,15,0,1,"Yok"],"Şarkıcı":[8,15,0,1,"Yok"],"Rock Müzik Sanatçısı":[8,15,0,1,"Yok"],"Doğaçlama Tiyatrocu":[8,15,0,1,"Yok"],"Oryantal Dans Hocası":[9,15,0,2,"Yok"],"Muhasebeci":[9,11,0,0,"Mesleki eğitim"],"Satın Alma Sorumlusu":[9,12,0,2,"Yok"],"Emlak Danışmanı":[9,3,0,0,"Mesleki sertifika"],"Sigorta Uzmanı":[9,11,0,0,"Mesleki eğitim"],"Hasar Uzmanı":[9,11,0,1,"Mesleki sertifika"],"Kredi Uzmanı":[9,11,0,1,"Yok"],"İK Uzmanı":[9,12,0,2,"Yok"],"İnsan Kaynakları Uzmanı":[9,12,0,2,"Yok"],"İşe Alım Uzmanı":[9,12,0,2,"Yok"],"İdari İşler Uzmanı":[9,12,0,2,"Yok"],"Lojistik Uzmanı":[9,4,0,2,"Yok"],"Lojistik Operasyon Uzmanı":[9,4,0,2,"Yok"],"Lojistik Planlama Uzmanı":[9,4,0,2,"Yok"],"Konteyner Planlama Uzmanı":[9,4,0,2,"Yok"],"Teknik Destek Uzmanı":[9,18,0,0,"Yok"],"Bilgi İşlem Uzmanı":[9,18,0,0,"Yok"],"IT Uzmanı":[9,18,0,0,"Yok"],"Sosyal Medya Uzmanı":[9,17,0,1,"Yok"],"E-Ticaret Uzmanı":[9,3,0,2,"Yok"],"Organizasyon Uzmanı":[9,17,0,1,"Yok"],"Etkinlik Koordinatörü":[9,17,0,2,"Yok"],"Mühendislik Proje Uzmanı":[9,19,0,1,"Yok"],"Kalite Kontrol Uzmanı":[9,5,0,2,"Yok"],"Değerleme Uzmanı":[9,11,0,1,"Mesleki sertifika"],"Halkla İlişkiler Uzmanı":[9,17,0,1,"Yok"],"Pazarlama Uzmanı":[9,17,0,1,"Yok"],"Reklamcı":[9,17,0,1,"Yok"],"İçerik Yazarı":[9,16,0,1,"Yok"],"Metin Yazarı":[9,17,0,1,"Yok"],"Redaktör":[9,16,0,1,"Yok"],"Çevirmen":[9,16,0,1,"Yok"],"Tercüman":[9,16,0,0,"Mesleki sertifika"],"Reklam Pazarlama Sorumlusu":[9,17,0,2,"Yok"],"Öğretmen":[10,13,0,0,"Eğitim"],"Rehber Öğretmen":[10,13,0,0,"Eğitim"],"İngilizce Öğretmeni":[10,13,0,0,"Eğitim"],"Almanca Öğretmeni":[10,13,0,0,"Eğitim"],"Edebiyat Öğretmeni":[10,13,0,0,"Eğitim"],"Matematik Öğretmeni":[10,13,0,0,"Eğitim"],"Resim Öğretmeni":[10,13,0,0,"Eğitim"],"Müzik Öğretmeni":[10,13,0,0,"Eğitim"],"Beden Eğitimi Öğretmeni":[10,13,0,0,"Eğitim"],"Okul Öncesi Öğretmeni":[10,13,0,0,"Eğitim"],"Anasınıfı Öğretmeni":[10,13,0,0,"Eğitim"],"Gitar Öğretmeni":[10,13,0,0,"Mesleki eğitim"],"Piyano Öğretmeni":[10,13,0,0,"Mesleki eğitim"],"Şan Öğretmeni":[10,13,0,0,"Mesleki eğitim"],"Yazılım Eğitmeni":[10,13,0,1,"Yok"],"Eğitim Danışmanı":[10,13,0,2,"Yok"],"Hemşire":[10,9,0,0,"Eğitim"],"Ebe":[10,9,0,0,"Birden fazla şart"],"Fizyoterapist":[10,9,0,0,"Eğitim"],"Diyetisyen":[10,9,0,0,"Eğitim"],"Çocuk Gelişimi Uzmanı":[10,9,0,0,"Üniversite veya ileri eğitim: çocuk gelişimi eğitimi"],"Koreograf":[10,15,0,3,"Yok"],"Spiker":[10,16,0,2,"Yok"],"Radyo Programcısı":[10,16,0,1,"Yok"],"Muhabir":[10,16,0,1,"Yok"],"Gazeteci":[10,16,0,2,"Yok"],"Editör":[10,16,0,2,"Yok"],"Kurgucu":[10,16,0,1,"Yok"],"Haber Spikeri":[10,16,0,2,"Yok"],"Haber Sunucusu":[10,16,0,2,"Yok"],"Grafik Tasarımcı":[11,17,0,2,"Yok"],"Web Tasarımcı":[11,18,0,1,"Yok"],"3B Sanatçı":[11,17,0,2,"Yok"],"Oyun Tasarımcısı":[11,18,0,1,"Yok"],"Moda Tasarımcısı":[11,20,0,3,"Yok"],"Modacı":[11,20,0,3,"Yok"],"İç Mimar":[11,6,0,0,"Eğitim"],"İş Analisti":[11,12,0,2,"Yok"],"Veri Analisti":[11,18,0,1,"Yok"],"Finans Uzmanı":[11,11,0,2,"Yok"],"Ağ Uzmanı":[11,18,0,1,"Yok"],"Yazılım Test Uzmanı":[11,18,0,1,"Yok"],"Araştırmacı":[11,19,0,2,"Yok"],"Biyolog":[11,19,0,0,"Üniversite veya ileri eğitim: biyoloji eğitimi"],"İş Güvenliği Uzmanı":[11,6,0,2,"Sertifika"],"Başmuhabir":[11,16,0,3,"Yok"],"Liman Koordinatörü":[11,4,0,3,"Yok"],"Banka Koordinatörü":[11,11,0,3,"Yok"],"Kafe Sahibi":[11,1,0,-1,"Yok"],"Yazılımcı":[12,18,0,2,"Yok"],"Oyun Geliştirici":[12,18,0,2,"Yok"],"Mobil Uygulama Geliştirici":[12,18,0,2,"Yok"],"Bilişim Uzmanı":[12,18,0,2,"Yok"],"Endüstri Mühendisi":[12,19,0,0,"Eğitim"],"Üretim Mühendisi":[12,19,0,0,"Eğitim"],"Makine Mühendisi":[12,19,0,0,"Eğitim"],"İnşaat Mühendisi":[12,19,0,0,"Eğitim"],"Elektrik Mühendisi":[12,19,0,0,"Eğitim"],"Elektrik-Elektronik Mühendisi":[12,19,0,0,"Eğitim"],"Harita Mühendisi":[12,19,0,0,"Eğitim"],"Mimar":[12,6,0,0,"Eğitim"],"Kılavuz Kaptan":[12,4,0,3,"Birden fazla şart"],"Komiser Yardımcısı":[12,8,0,2,"Birden fazla şart"],"Veri Bilimci":[13,18,0,3,"Yok"],"Siber Güvenlik Uzmanı":[13,18,0,3,"Yok"],"Finans Analisti":[13,11,0,2,"Yok"],"Yatırım Danışmanı":[13,11,0,2,"Sertifika"],"Borsa Brokeri":[13,11,0,2,"Sertifika"],"Mali Müşavir":[13,11,0,2,"Birden fazla şart"],"Kurumsal Proje Yöneticisi":[13,12,0,3,"Yok"],"Yönetim Danışmanı":[13,12,0,3,"Yok"],"Hukuk Danışmanı":[13,10,0,2,"Eğitim"],"Psikolog":[13,9,0,0,"Eğitim"],"Adli Psikolog":[13,9,0,1,"Üniversite veya ileri eğitim: psikoloji eğitimi + adli psikoloji uzmanlığı"],"Veteriner":[13,7,0,0,"Eğitim"],"Koordinatör Veteriner":[13,7,0,3,"Eğitim"],"Eczacı":[13,9,0,0,"Birden fazla şart"],"Ekonomist":[13,11,0,0,"Eğitim"],"Avukat":[14,10,0,1,"Birden fazla şart"],"Diş Hekimi":[14,9,0,0,"Eğitim"],"Doktor":[15,9,0,0,"Eğitim"],"Çocuk Doktoru":[15,9,0,2,"Birden fazla şart"],"Göz Doktoru":[15,9,0,2,"Birden fazla şart"],"Acil Doktoru":[15,9,0,2,"Birden fazla şart"],"Kadın Doğum Doktoru":[15,9,0,2,"Birden fazla şart"],"Psikiyatrist":[15,9,0,2,"Birden fazla şart"],"Hâkim":[16,10,0,3,"Birden fazla şart"],"Savcı":[16,10,0,3,"Birden fazla şart"],"Cerrah":[17,9,0,2,"Birden fazla şart"],"Beyin Cerrahı":[18,9,0,3,"Birden fazla şart"],"Kalp Cerrahı":[18,9,0,3,"Birden fazla şart"]};
+	const M = {"Oyuncu":[8,15,0,1,"Yok"],"Dansçı":[8,15,0,1,"Yok"],"Temizlik Görevlisi":[1,0,1,0,"Yok"],"Temizlikçi":[1,0,1,0,"Yok"],"Hizmetli":[1,0,1,0,"Yok"],"Sokak Temizlik Görevlisi":[1,0,0,0,"Yok"],"Çöp Toplama Görevlisi":[1,0,0,0,"Yok"],"Bulaşıkçı":[1,1,1,0,"Yok"],"Komi":[1,1,1,0,"Yok"],"Çaycı":[1,1,1,0,"Yok"],"Kantinci":[1,1,0,0,"Özel kadro"],"Vagon Temizlik Görevlisi":[1,0,1,0,"Yok"],"Çamaşırhane Görevlisi":[1,0,1,0,"Yok"],"Şezlong Görevlisi":[1,2,1,0,"Yok"],"Otopark Görevlisi":[1,4,1,0,"Yok"],"Paketleme Görevlisi":[1,5,1,0,"Yok"],"İnşaat Çırağı":[1,6,1,0,"Yok"],"Stajyer Avukat":[1,10,0,0,"Eğitim"],"Stajyer Hemşire":[1,9,0,0,"Birden fazla şart"],"Grafiti Ustası Yardımcısı":[1,15,1,0,"Yok"],"Sokak Müzisyeni":[1,15,0,0,"Yok"],"Sokak Şarkıcısı":[1,15,0,0,"Yok"],"Sokak Dansçısı":[1,15,0,0,"Yok"],"Profesyonel Boğulan":[1,14,0,0,"Yok"],"Bellboy":[2,2,1,0,"Yok"],"Valeci":[2,2,2,0,"Ehliyet"],"Bagaj Görevlisi":[2,4,1,0,"Yok"],"Peron Görevlisi":[2,4,1,0,"Yok"],"Kat Görevlisi":[2,2,1,0,"Yok"],"Reyon Görevlisi":[2,3,1,0,"Yok"],"Kasiyer":[2,3,1,0,"Yok"],"Garson":[2,1,1,0,"Yok"],"Barista":[2,1,1,0,"Yok"],"Büfeci":[2,1,1,0,"Yok"],"Kokoreççi":[2,1,0,0,"Yok"],"Balık satıcısı":[2,3,1,0,"Yok"],"Çiçekçi":[2,3,0,0,"Yok"],"Danışma Görevlisi":[2,12,1,0,"Yok"],"Havuz Görevlisi":[2,2,1,0,"Yok"],"Spa Görevlisi":[2,20,1,0,"Yok"],"Sıpa Görevlisi":[2,7,0,0,"Yok"],"Kurye":[2,4,2,0,"Ehliyet"],"Postacı":[2,4,1,0,"Yok"],"Bekçi":[2,8,1,0,"Yok"],"Park Bekçisi":[2,8,1,0,"Yok"],"Gece Koruyucusu":[2,8,1,0,"Yok"],"Makas Görevlisi":[2,4,1,0,"Yok"],"İnşaat İşçisi":[2,6,1,0,"Yok"],"Spor Salonu Resepsiyonisti":[2,14,1,0,"Yok"],"Animatör":[2,15,1,0,"Yok"],"Manav":[2,3,1,0,"Yok"],"Üretim İşçisi":[3,5,1,0,"Yok"],"Depo Görevlisi":[3,4,1,0,"Yok"],"Soğuk Depo Görevlisi":[3,4,1,0,"Yok"],"Liman İşçisi":[3,4,1,0,"Yok"],"Ton Balığı İşçisi":[3,5,1,0,"Yok"],"Palamar Görevlisi":[3,4,1,0,"Yok"],"Liman Görevlisi":[3,4,0,0,"Yok"],"Güvenlik Görevlisi":[3,8,0,0,"Sertifika"],"Banka Gişe Görevlisi":[3,11,1,0,"Yok"],"Bilet Gişe Görevlisi":[3,4,1,0,"Yok"],"Çağrı Merkezi Görevlisi":[3,12,1,0,"Yok"],"Bahçıvan":[3,7,1,0,"Yok"],"Çiftçi":[3,7,0,0,"Yok"],"Balıkçı":[3,7,0,0,"Yok"],"Ormancı":[3,7,0,0,"Eğitim"],"Kasap":[3,1,0,0,"Mesleki eğitim"],"Pastacı":[3,1,0,0,"Mesleki eğitim"],"Barmen":[3,1,1,0,"Yok"],"Resepsiyonist":[3,2,1,0,"Yok"],"Rezervasyon Görevlisi":[3,2,1,0,"Yok"],"Betoncu":[3,6,1,0,"Yok"],"Kalıpçı":[3,6,1,0,"Yok"],"Puantör":[3,6,1,0,"Yok"],"İnşaat Ustası":[4,6,0,1,"Yok"],"Duvar Ustası":[4,6,0,1,"Yok"],"Tesisat Ustası":[4,6,0,1,"Yok"],"Mekanik Tesisat Ustası":[4,6,0,1,"Mesleki sertifika"],"Elektrik Ustası":[4,6,0,1,"Mesleki sertifika"],"Hat Bakım Ustası":[4,4,0,1,"Yok"],"Demirci":[4,6,0,1,"Yok"],"Kaynakçı":[4,5,0,1,"Mesleki sertifika"],"Terzi":[4,20,0,1,"Yok"],"Terzi ve Eğitmen":[4,20,0,2,"Yok"],"Kuaför":[4,20,0,0,"Mesleki eğitim"],"Makyöz":[4,20,0,0,"Mesleki eğitim"],"Masör":[4,20,0,0,"Mesleki eğitim"],"Bisiklet Tamircisi":[4,4,0,1,"Yok"],"Kamyon Şoförü":[4,4,0,0,"Ehliyet"],"Tır Şoförü":[4,4,0,0,"Birden fazla şart"],"Balık Kamyonu Şoförü":[4,4,0,0,"Ehliyet"],"Ambulans Şoförü":[4,4,0,0,"Ehliyet + ilk yardım/ambulans kullanma sertifikası"],"Kondüktör":[4,4,0,1,"Yok"],"Aşçı":[4,1,0,1,"Yok"],"Teknik Servis Görevlisi":[4,0,0,1,"Yok"],"Grafiti Ustası":[4,15,0,1,"Yok"],"Protez Tırnak Uzmanı":[4,20,0,1,"Yok"],"Güzellik Uzmanı":[4,20,0,0,"Mesleki eğitim"],"İstasyon Görevlisi":[4,4,0,1,"Yok"],"Hareket Memuru":[4,4,0,1,"Yok"],"Forklift Operatörü":[5,4,0,1,"Sertifika"],"Makine Operatörü":[5,5,0,1,"Mesleki sertifika"],"Vinç Operatörü":[5,6,0,1,"Sertifika"],"Rıhtım Vinci Operatörü":[5,4,0,1,"Sertifika"],"Ekskavatör Operatörü":[5,6,0,1,"Sertifika"],"Makinist":[5,4,0,2,"Birden fazla şart"],"Asansör Teknisyeni":[5,0,0,0,"Teknik eğitim"],"Bakım Teknisyeni":[5,5,0,0,"Teknik eğitim"],"Ses Teknisyeni":[5,16,0,0,"Yok"],"Laboratuvar Teknisyeni":[5,19,0,0,"Eğitim"],"Gıda Teknisyeni":[5,5,0,0,"Teknik eğitim"],"Kalite Kontrol Teknisyeni":[5,5,0,0,"Teknik eğitim"],"Diş Teknisyeni":[5,9,0,0,"Eğitim"],"Laborant":[5,9,0,0,"Birden fazla şart"],"Cankurtaran":[5,8,0,0,"Sertifika"],"Su Sporları Eğitmeni":[5,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Sörf Eğitmeni":[5,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Sörfçü":[5,14,0,1,"Yok"],"Tur Rehberi":[5,2,0,0,"Sertifika"],"Turizm Rehberi":[5,2,0,0,"Sertifika"],"Stüdyo Asistanı":[5,16,0,0,"Yok"],"Arşiv Görevlisi":[5,12,0,0,"Yok"],"Sekreter":[6,12,0,1,"Yok"],"Büro Memuru":[6,12,0,1,"Yok"],"Postane Memuru":[6,4,0,1,"Yok"],"Veznedar":[6,11,0,1,"Yok"],"Tıbbi Sekreter":[6,12,0,0,"Mesleki eğitim"],"Zabıt Kâtibi":[6,10,0,0,"Yok"],"Mübaşir":[6,10,0,0,"Yok"],"İcra Memuru":[6,10,0,0,"Yok"],"Yönetici Asistanı":[6,12,0,1,"Yok"],"Klinik Asistanı":[6,9,0,0,"Mesleki eğitim"],"Müşteri Temsilcisi":[6,3,0,1,"Yok"],"Müşteri Hizmetleri Uzmanı":[6,3,0,1,"Yok"],"Rezervasyon Uzmanı":[6,2,0,1,"Yok"],"Seyahat Danışmanı":[6,2,0,1,"Yok"],"Satış Uzmanı":[6,3,0,1,"Yok"],"Konsiyerj":[6,2,0,2,"Yok"],"Reklam ve Pazarlama Personeli":[6,17,0,0,"Yok"],"Banka Memuru":[6,11,0,1,"Yok"],"Gümrük Memuru":[6,4,0,1,"Yok"],"Stilist":[6,20,0,2,"Yok"],"Polis":[7,8,0,0,"Birden fazla şart"],"Trafik Polisi":[7,8,0,0,"Birden fazla şart"],"Zabıta":[7,8,0,0,"Yok"],"Paramedik":[7,9,0,0,"Birden fazla şart"],"Acil Tıp Teknisyeni":[7,9,0,0,"Birden fazla şart"],"Anestezi Teknikeri":[7,9,0,0,"Birden fazla şart"],"Hemşire Yardımcısı":[7,9,0,0,"Mesleki eğitim"],"Vardiya Amiri":[7,5,0,2,"Yok"],"Yoga Eğitmeni":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Pilates Eğitmeni":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Fitness Eğitmeni":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Spor Hocası":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Dans Eğitmeni":[9,15,0,2,"Yok"],"Bale Eğitmeni":[9,15,0,2,"Yok"],"Bilişim Eğitmeni":[8,13,0,0,"Yok"],"Taekwondocu":[8,14,0,2,"Yok"],"Voleybol Oyuncusu":[8,14,0,2,"Yok"],"At Antrenörü":[8,7,0,1,"Yok"],"Kameraman":[8,16,0,1,"Yok"],"Fotoğrafçı":[8,16,0,1,"Yok"],"Ürün Fotoğrafçısı":[8,17,0,1,"Yok"],"Rötuş Uzmanı":[8,17,0,1,"Yok"],"Ressam":[8,15,0,1,"Yok"],"Resim Sanatçısı":[8,15,0,1,"Yok"],"Seramik Sanatçısı":[8,15,0,1,"Yok"],"Heykeltıraş":[8,15,0,1,"Yok"],"DJ":[8,15,0,1,"Yok"],"Müzisyen":[8,15,0,1,"Yok"],"Gitarist":[8,15,0,1,"Yok"],"Solist":[8,15,0,1,"Yok"],"Şarkıcı":[8,15,0,1,"Yok"],"Rock Müzik Sanatçısı":[8,15,0,1,"Yok"],"Doğaçlama Tiyatrocu":[8,15,0,1,"Yok"],"Oryantal Dans Hocası":[9,15,0,2,"Yok"],"Muhasebeci":[9,11,0,0,"Mesleki eğitim"],"Satın Alma Sorumlusu":[9,12,0,2,"Yok"],"Emlak Danışmanı":[9,3,0,0,"Mesleki sertifika"],"Sigorta Uzmanı":[9,11,0,0,"Mesleki eğitim"],"Hasar Uzmanı":[9,11,0,1,"Mesleki sertifika"],"Kredi Uzmanı":[9,11,0,1,"Yok"],"İK Uzmanı":[9,12,0,2,"Yok"],"İnsan Kaynakları Uzmanı":[9,12,0,2,"Yok"],"İşe Alım Uzmanı":[9,12,0,2,"Yok"],"İdari İşler Uzmanı":[9,12,0,2,"Yok"],"Lojistik Uzmanı":[9,4,0,2,"Yok"],"Lojistik Operasyon Uzmanı":[9,4,0,2,"Yok"],"Lojistik Planlama Uzmanı":[9,4,0,2,"Yok"],"Konteyner Planlama Uzmanı":[9,4,0,2,"Yok"],"Teknik Destek Uzmanı":[9,18,0,0,"Yok"],"Bilgi İşlem Uzmanı":[9,18,0,0,"Yok"],"IT Uzmanı":[9,18,0,0,"Yok"],"Sosyal Medya Uzmanı":[9,17,0,1,"Yok"],"E-Ticaret Uzmanı":[9,3,0,2,"Yok"],"Organizasyon Uzmanı":[9,17,0,1,"Yok"],"Etkinlik Koordinatörü":[9,17,0,2,"Yok"],"Mühendislik Proje Uzmanı":[9,19,0,1,"Yok"],"Kalite Kontrol Uzmanı":[9,5,0,2,"Yok"],"Değerleme Uzmanı":[9,11,0,1,"Mesleki sertifika"],"Halkla İlişkiler Uzmanı":[9,17,0,1,"Yok"],"Pazarlama Uzmanı":[9,17,0,1,"Yok"],"Reklamcı":[9,17,0,1,"Yok"],"İçerik Yazarı":[9,16,0,1,"Yok"],"Metin Yazarı":[9,17,0,1,"Yok"],"Redaktör":[9,16,0,1,"Yok"],"Çevirmen":[9,16,0,1,"Yok"],"Tercüman":[9,16,0,0,"Mesleki sertifika"],"Reklam Pazarlama Sorumlusu":[9,17,0,2,"Yok"],"Öğretmen":[10,13,0,0,"Eğitim"],"Rehber Öğretmen":[10,13,0,0,"Eğitim"],"İngilizce Öğretmeni":[10,13,0,0,"Eğitim"],"Almanca Öğretmeni":[10,13,0,0,"Eğitim"],"Edebiyat Öğretmeni":[10,13,0,0,"Eğitim"],"Matematik Öğretmeni":[10,13,0,0,"Eğitim"],"Resim Öğretmeni":[10,13,0,0,"Eğitim"],"Müzik Öğretmeni":[10,13,0,0,"Eğitim"],"Beden Eğitimi Öğretmeni":[10,13,0,0,"Eğitim"],"Okul Öncesi Öğretmeni":[10,13,0,0,"Eğitim"],"Anasınıfı Öğretmeni":[10,13,0,0,"Eğitim"],"Gitar Öğretmeni":[10,13,0,0,"Mesleki eğitim"],"Piyano Öğretmeni":[10,13,0,0,"Mesleki eğitim"],"Şan Öğretmeni":[10,13,0,0,"Mesleki eğitim"],"Yazılım Eğitmeni":[10,13,0,1,"Yok"],"Eğitim Danışmanı":[10,13,0,2,"Yok"],"Hemşire":[10,9,0,0,"Eğitim"],"Ebe":[10,9,0,0,"Birden fazla şart"],"Fizyoterapist":[10,9,0,0,"Eğitim"],"Diyetisyen":[10,9,0,0,"Eğitim"],"Çocuk Gelişimi Uzmanı":[10,9,0,0,"Üniversite veya ileri eğitim: çocuk gelişimi eğitimi"],"Koreograf":[10,15,0,3,"Yok"],"Spiker":[10,16,0,2,"Yok"],"Radyo Programcısı":[10,16,0,1,"Yok"],"Muhabir":[10,16,0,1,"Yok"],"Gazeteci":[10,16,0,2,"Yok"],"Editör":[10,16,0,2,"Yok"],"Kurgucu":[10,16,0,1,"Yok"],"Haber Spikeri":[10,16,0,2,"Yok"],"Haber Sunucusu":[10,16,0,2,"Yok"],"Grafik Tasarımcı":[11,17,0,2,"Yok"],"Web Tasarımcı":[11,18,0,1,"Yok"],"3B Sanatçı":[11,17,0,2,"Yok"],"Oyun Tasarımcısı":[11,18,0,1,"Yok"],"Moda Tasarımcısı":[11,20,0,3,"Yok"],"Modacı":[11,20,0,3,"Yok"],"İç Mimar":[11,6,0,0,"Eğitim"],"İş Analisti":[11,12,0,2,"Yok"],"Veri Analisti":[11,18,0,1,"Yok"],"Finans Uzmanı":[11,11,0,2,"Yok"],"Ağ Uzmanı":[11,18,0,1,"Yok"],"Yazılım Test Uzmanı":[11,18,0,1,"Yok"],"Araştırmacı":[11,19,0,2,"Yok"],"Biyolog":[11,19,0,0,"Üniversite veya ileri eğitim: biyoloji eğitimi"],"İş Güvenliği Uzmanı":[11,6,0,2,"Sertifika"],"Başmuhabir":[11,16,0,3,"Yok"],"Liman Koordinatörü":[11,4,0,3,"Yok"],"Banka Koordinatörü":[11,11,0,3,"Yok"],"Kafe Sahibi":[11,1,0,-1,"Yok"],"Yazılımcı":[12,18,0,2,"Yok"],"Oyun Geliştirici":[12,18,0,2,"Yok"],"Mobil Uygulama Geliştirici":[12,18,0,2,"Yok"],"Bilişim Uzmanı":[12,18,0,2,"Yok"],"Endüstri Mühendisi":[12,19,0,0,"Eğitim"],"Üretim Mühendisi":[12,19,0,0,"Eğitim"],"Makine Mühendisi":[12,19,0,0,"Eğitim"],"İnşaat Mühendisi":[12,19,0,0,"Eğitim"],"Elektrik Mühendisi":[12,19,0,0,"Eğitim"],"Elektrik-Elektronik Mühendisi":[12,19,0,0,"Eğitim"],"Harita Mühendisi":[12,19,0,0,"Eğitim"],"Mimar":[12,6,0,0,"Eğitim"],"Kılavuz Kaptan":[12,4,0,3,"Birden fazla şart"],"Komiser Yardımcısı":[12,8,0,2,"Birden fazla şart"],"Veri Bilimci":[13,18,0,3,"Yok"],"Siber Güvenlik Uzmanı":[13,18,0,3,"Yok"],"Finans Analisti":[13,11,0,2,"Yok"],"Yatırım Danışmanı":[13,11,0,2,"Sertifika"],"Borsa Brokeri":[13,11,0,2,"Sertifika"],"Mali Müşavir":[13,11,0,2,"Birden fazla şart"],"Kurumsal Proje Yöneticisi":[13,12,0,3,"Yok"],"Yönetim Danışmanı":[13,12,0,3,"Yok"],"Hukuk Danışmanı":[13,10,0,2,"Eğitim"],"Psikolog":[13,9,0,0,"Eğitim"],"Adli Psikolog":[13,9,0,1,"Üniversite veya ileri eğitim: psikoloji eğitimi + adli psikoloji uzmanlığı"],"Veteriner":[13,7,0,0,"Eğitim"],"Koordinatör Veteriner":[13,7,0,3,"Eğitim"],"Eczacı":[13,9,0,0,"Birden fazla şart"],"Ekonomist":[13,11,0,0,"Eğitim"],"Avukat":[14,10,0,1,"Birden fazla şart"],"Diş Hekimi":[14,9,0,0,"Eğitim"],"Doktor":[15,9,0,0,"Eğitim"],"Çocuk Doktoru":[15,9,0,2,"Birden fazla şart"],"Göz Doktoru":[15,9,0,2,"Birden fazla şart"],"Acil Doktoru":[15,9,0,2,"Birden fazla şart"],"Kadın Doğum Doktoru":[15,9,0,2,"Birden fazla şart"],"Psikiyatrist":[15,9,0,2,"Birden fazla şart"],"Hâkim":[16,10,0,3,"Birden fazla şart"],"Savcı":[16,10,0,3,"Birden fazla şart"],"Cerrah":[17,9,0,2,"Birden fazla şart"],"Beyin Cerrahı":[18,9,0,3,"Birden fazla şart"],"Kalp Cerrahı":[18,9,0,3,"Birden fazla şart"]};
 	const IS_YERI = {
 		"Miniakent Bankası": "Banka Gişe Görevlisi:72|Banka Memuru:57|Kredi Uzmanı:43|Müşteri Temsilcisi:43|Çağrı Merkezi Görevlisi:43|Veznedar:36|Güvenlik Görevlisi:29|Muhasebeci:29|Temizlik Görevlisi:21|Bilgi İşlem Uzmanı:14|Bilişim Uzmanı:14|Borsa Brokeri:14|Pazarlama Uzmanı:14|Aşçı:7|Halkla İlişkiler Uzmanı:7|Reklamcı:7|Satın Alma Sorumlusu:7",
 		"Miniakent Limanı": "Liman İşçisi:32|Depo Görevlisi:16|Forklift Operatörü:11|Tır Şoförü:11|Palamar Görevlisi:9|Gümrük Memuru:8|Rıhtım Vinci Operatörü:8|Konteyner Planlama Uzmanı:4|Kılavuz Kaptan:3|İş Güvenliği Uzmanı:2",
@@ -1805,7 +1837,26 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 	for (const m of Object.keys(M).sort()) if (YTUR[M[m][4]]) KURS.push([YTUR[M[m][4]] + ":" + m, m, YTUR[M[m][4]], ""]);
 	KURS.push(["ms:Ambulans Şoförü", "Ambulans Şoförü · ilk yardım ve ambulans kullanma", "ms", "eh"],
 		["un:cocuk", "Çocuk Gelişimi Uzmanı · çocuk gelişimi eğitimi", "un", ""], ["un:biyoloji", "Biyolog · biyoloji eğitimi", "un", ""],
-		["un:psikoloji", "Adli Psikolog · psikoloji eğitimi", "un", ""], ["ie:adli", "Adli Psikolog · adli psikoloji uzmanlığı", "ie", "un:psikoloji"]);
+		["un:psikoloji", "Psikoloji eğitimi", "un", ""], ["ie:adli", "Adli Psikolog · adli psikoloji uzmanlığı", "ie", "un:psikoloji"],
+		["un:hukuk", "Hukuk eğitimi", "un", ""], ["un:tip", "Tıp eğitimi", "un", ""], ["un:dis", "Diş hekimliği eğitimi", "un", ""],
+		["un:eczaci", "Eczacılık eğitimi", "un", ""], ["un:hemsire", "Hemşirelik eğitimi", "un", ""], ["un:ebe", "Ebelik eğitimi", "un", ""],
+		["un:fizyo", "Fizyoterapi eğitimi", "un", ""], ["un:diyet", "Beslenme ve diyetetik eğitimi", "un", ""], ["un:veteriner", "Veterinerlik eğitimi", "un", ""],
+		["un:ogretmen", "Öğretmenlik eğitimi", "un", ""], ["un:muhendis", "Mühendislik eğitimi", "un", ""], ["un:mimar", "Mimarlık eğitimi", "un", ""],
+		["un:ekonomi", "Ekonomi eğitimi", "un", ""], ["un:deniz", "Denizcilik eğitimi", "un", ""], ["ie:acil", "Acil tıp uzmanlığı", "ie", "un:tip"],
+		["ie:goz", "Göz hastalıkları uzmanlığı", "ie", "un:tip"], ["ie:cocuk", "Çocuk hastalıkları uzmanlığı", "ie", "un:tip"], ["ie:kadin", "Kadın doğum uzmanlığı", "ie", "un:tip"],
+		["ie:psikiyatri", "Psikiyatri uzmanlığı", "ie", "un:tip"], ["ie:cerrahi", "Cerrahi uzmanlığı", "ie", "un:tip"], ["ie:beyin", "Beyin cerrahisi uzmanlığı", "ie", "ie:cerrahi"],
+		["ie:kalp", "Kalp cerrahisi uzmanlığı", "ie", "ie:cerrahi"], ["me:polis", "Polis eğitimi", "me", ""], ["me:makinist", "Makinistlik eğitimi", "me", ""],
+		["me:orman", "Orman eğitimi", "me", ""], ["te:laboratuvar", "Laboratuvar teknisyenliği eğitimi", "te", ""], ["me:laborant", "Laborantlık eğitimi", "me", ""],
+		["me:dis", "Diş teknisyenliği eğitimi", "me", ""], ["me:att", "Acil tıp teknisyenliği eğitimi", "me", ""], ["me:paramedik", "Paramedik eğitimi", "me", ""],
+		["me:anestezi", "Anestezi teknikerliği eğitimi", "me", ""], ["ms:makinist", "Makinist belgesi", "ms", "me:makinist"], ["ms:kaptan", "Kaptanlık belgesi", "ms", "un:deniz"],
+		["ms:musavir", "Mali müşavirlik ruhsatı", "ms", "un:ekonomi"], ["ms:tir", "Tır şoförlüğü belgesi", "ms", "eh"], ["ms:guvenlik", "Güvenlik görevlisi sertifikası", "ms", ""],
+		["ms:cankurtaran", "Cankurtaran belgesi", "ms", ""], ["ms:rehber", "Rehberlik ruhsatı", "ms", ""], ["ms:forklift", "Forklift operatörü sertifikası", "ms", ""],
+		["ms:vinc", "Vinç operatörü sertifikası", "ms", ""], ["ms:rihtim", "Rıhtım vinci operatörü sertifikası", "ms", ""], ["ms:ekskavator", "Ekskavatör operatörü sertifikası", "ms", ""],
+		["ms:isg", "İş güvenliği uzmanı sertifikası", "ms", ""], ["ms:yatirim", "Yatırım danışmanlığı sertifikası", "ms", ""], ["ms:borsa", "Borsa brokerliği sertifikası", "ms", ""]);
+	// Eğitim, sertifika ya da birden fazla şart isteyen meslekler: gereken kurslar, sırayla. oyun_kurallari.gd SART ile aynı.
+	const SART = {"Stajyer Avukat": ["un:hukuk"], "Avukat": ["un:hukuk"], "Hukuk Danışmanı": ["un:hukuk"], "Hâkim": ["un:hukuk"], "Savcı": ["un:hukuk"], "Doktor": ["un:tip"], "Acil Doktoru": ["un:tip", "ie:acil"], "Göz Doktoru": ["un:tip", "ie:goz"], "Çocuk Doktoru": ["un:tip", "ie:cocuk"], "Kadın Doğum Doktoru": ["un:tip", "ie:kadin"], "Psikiyatrist": ["un:tip", "ie:psikiyatri"], "Cerrah": ["un:tip", "ie:cerrahi"], "Beyin Cerrahı": ["un:tip", "ie:cerrahi", "ie:beyin"], "Kalp Cerrahı": ["un:tip", "ie:cerrahi", "ie:kalp"], "Diş Hekimi": ["un:dis"], "Eczacı": ["un:eczaci"], "Hemşire": ["un:hemsire"], "Stajyer Hemşire": ["un:hemsire"], "Ebe": ["un:ebe"], "Fizyoterapist": ["un:fizyo"], "Diyetisyen": ["un:diyet"], "Psikolog": ["un:psikoloji"], "Veteriner": ["un:veteriner"], "Koordinatör Veteriner": ["un:veteriner"], "Mimar": ["un:mimar"], "İç Mimar": ["un:mimar"], "Ekonomist": ["un:ekonomi"], "Mali Müşavir": ["un:ekonomi", "ms:musavir"], "Kılavuz Kaptan": ["un:deniz", "ms:kaptan"], "Polis": ["me:polis"], "Trafik Polisi": ["me:polis"], "Komiser Yardımcısı": ["me:polis"], "Makinist": ["me:makinist", "ms:makinist"], "Ormancı": ["me:orman"], "Laboratuvar Teknisyeni": ["te:laboratuvar"], "Laborant": ["me:laborant"], "Diş Teknisyeni": ["me:dis"], "Acil Tıp Teknisyeni": ["me:att"], "Paramedik": ["me:paramedik"], "Anestezi Teknikeri": ["me:anestezi"], "Tır Şoförü": ["eh", "ms:tir"], "Güvenlik Görevlisi": ["ms:guvenlik"], "Cankurtaran": ["ms:cankurtaran"], "Tur Rehberi": ["ms:rehber"], "Turizm Rehberi": ["ms:rehber"], "Forklift Operatörü": ["ms:forklift"], "Vinç Operatörü": ["ms:vinc"], "Rıhtım Vinci Operatörü": ["ms:rihtim"], "Ekskavatör Operatörü": ["ms:ekskavator"], "İş Güvenliği Uzmanı": ["ms:isg"], "Yatırım Danışmanı": ["ms:yatirim"], "Borsa Brokeri": ["ms:borsa"], "Öğretmen": ["un:ogretmen"], "Rehber Öğretmen": ["un:ogretmen"], "İngilizce Öğretmeni": ["un:ogretmen"], "Almanca Öğretmeni": ["un:ogretmen"], "Edebiyat Öğretmeni": ["un:ogretmen"], "Matematik Öğretmeni": ["un:ogretmen"], "Resim Öğretmeni": ["un:ogretmen"], "Müzik Öğretmeni": ["un:ogretmen"], "Beden Eğitimi Öğretmeni": ["un:ogretmen"], "Okul Öncesi Öğretmeni": ["un:ogretmen"], "Anasınıfı Öğretmeni": ["un:ogretmen"], "Endüstri Mühendisi": ["un:muhendis"], "Üretim Mühendisi": ["un:muhendis"], "Makine Mühendisi": ["un:muhendis"], "İnşaat Mühendisi": ["un:muhendis"], "Elektrik Mühendisi": ["un:muhendis"], "Elektrik-Elektronik Mühendisi": ["un:muhendis"], "Harita Mühendisi": ["un:muhendis"]};
+	// İş kazası (26 Aralık 2026): [basamak, her oyun ayında yüzde]; alan sırası ALAN gibi. Kaza hesabı durum.gd'de.
+	const KAZA = [["Düşük", 0], ["Orta", 4], ["Yüksek", 10]], KAZA_ALAN = [1, 1, 0, 0, 2, 2, 2, 2, 2, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
 	const gunNo = (ms) => Math.floor((ms - AY0) / GUN);
 	const gunAnah = (ms) => new Date(ms - 9 * 3600e3).toISOString().slice(0, 10).replace(/-/g, "");
 	function rastgele(s) {
@@ -1889,7 +1940,17 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 	}
 	const baslangicMi = (m) => M[m][3] === 0 && ["Yok", "Ehliyet"].includes(M[m][4]) && M[m][0] <= 3 && m !== "Liman Görevlisi";
 	const ilanBedel = (m) => baslangicMi(m) ? BEDEL : Math.floor(UCRET[M[m][0]] * 0.6 + 0.5) * 10;   // aylık brütün %5'i
-	const ilanAylik = (m) => UCRET[M[m][0]] * 120;   // Hemen Al: 1 aylık brüt (20 iş günü × 6 saat)
+	// Şirketin maaşı (kullanıcı, 2026-12-17): grubun ücreti ile %15 fazlası arasında, sezon boyunca sabit; başlangıç işleri grubun
+	// ücretinden, oyuncu şirketinde (u) patronun belirlediği. Her oyun yılı bütün papel tutarları +%3 (kullanıcı, 2026-12-22);
+	// taban sezonun ilk yılı. oyun_kurallari.gd sirket_ek/is_ucret/zam ile AYNI.
+	const SEZON = 1, ZAM_BAZ = 4;   // 4. Yıl = Ocak 2027
+	const oyunYili = (ms) => { const x = new Date(ms - 9 * 3600e3); return (x.getUTCFullYear() - 2026) * 12 + x.getUTCMonth() + 1 - 9; };
+	const zam = (ms) => Math.pow(1.03, Math.max(0, oyunYili(ms) - ZAM_BAZ));
+	const sirketEk = (yer) => yer ? Math.floor(rastgele("maas|" + SEZON + "|" + yer)() * 16) : 0;
+	const isUcret = (r) => { const m = isBilgi(r); return !m || r.sh ? 0 : r.u ? r.u : r.rb || !baslangicMi(r.m) ? Math.floor(UCRET[m[0]] * (100 + sirketEk(r.y)) / 100 + 0.5) : UCRET[m[0]]; };
+	const ilanUcret = (il) => isUcret({ m: il.m, y: il.yer, rb: il.rb, g: il.g, a: il.al, u: il.u });
+	const ilanAylik = (il, ms) => Math.floor(ilanUcret(il) * 120 * zam(ms) + 0.5);   // Hemen Al: 1 aylık brüt (20 iş günü × 6 saat)
+	const kursUcret = (tur, ms) => Math.floor(TUR[tur][1] * zam(ms) + 0.5);
 	function ilanSart(m, alanGun, yet) {   // eksik şartın yazısı, tamamsa ""
 		if (seviye(alanGun) < M[m][3]) return SEVIYE[M[m][3]][0] + " uzmanlığı gerekir";
 		const ek = M[m][4], gerek = [];
@@ -1897,9 +1958,11 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 		if (ek.startsWith("Ehliyet")) gerek.push("eh");
 		if (m === "Ambulans Şoförü") gerek.push("ms:Ambulans Şoförü");
 		if (YTUR[ek]) gerek.push(YTUR[ek] + ":" + m);
+		gerek.push(...(SART[m] || []));
 		gerek.push(...({ "Çocuk Gelişimi Uzmanı": ["un:cocuk"], "Biyolog": ["un:biyoloji"], "Adli Psikolog": ["un:psikoloji", "ie:adli"] }[m] || []));
 		if (!gerek.length) return "Eğitim gerekir";   // kursu henüz tanımlı değil
-		return gerek.some((x) => !(yet || {})[x]) ? ek.split(":")[0] + " gerekir" : "";
+		const yok = gerek.find((x) => !(yet || {})[x]);
+		return yok ? (SART[m] ? KURS.find((x) => x[0] === yok)[1] : ek.split(":")[0]) + " gerekir" : "";
 	}
 	// YÖNETİCİ KOLTUKLARI (kararlar 26–27 Aralık 2026; yonetim_yapisi.html). oyun_kurallari.gd YONETIM ile AYNI hesap.
 	// Her kariyer alanında, bir basamağın şartını sağlayan her 3 oyuncuya 1 koltuk açılır. Tek kadro, Hemen Al yok, eşit kura,
@@ -2328,7 +2391,7 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 	const isBilgi = (r) => !r ? null : r.rb ? [r.g, r.a] : M[r.m] || null;   // [maaş grubu, alan]
 	const ilanBul = (n, key) => key[0] === "y" ? koltukBul(key, n) : key[0] === "i" ? ilanlar2(n)[+key.slice(1)] || null : null;
 	const ilanAd = (il) => il.m + (il.br ? " · " + il.br : "");
-	const ilBedel = (il) => il.rb ? Math.floor(UCRET[il.g] * 0.6 + 0.5) * 10 : ilanBedel(il.m);
+	const ilBedel = (il) => Math.floor((il.rb ? Math.floor(UCRET[il.g] * 0.6 + 0.5) * 10 : ilanBedel(il.m)) * zam(il.t) + 0.5);
 	function gorevBitti(r, simdi) {   // görev süresi biten yönetici önceki mesleğine döner (d: iş kilidi sayılmaz)
 		const son = r && r.bit && simdi >= r.bit && Object.values(r.e || {}).filter((x) => !x.rb).sort((a, b) => b.b - a.b)[0];
 		return son ? Object.assign(isYaz(r, r.n, { m: son.m, i: -1, yer: son.y || "" }, r.bit), { d: 1 }) : null;
@@ -2369,25 +2432,27 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 		if (il.rb) Object.assign(o, { rb: il.rb, g: il.g, a: il.al, br: il.br, sb: il.key, bit: o.b + GOREV_SURE });
 		else o.i = il.i;
 		if (eski) {
-			for (const a of ["m", "b", "y", "rb", "g", "a"]) if (eski[a] !== undefined) x[a] = eski[a];
+			for (const a of ["m", "b", "y", "rb", "g", "a", "c", "u", "isl", "sh"]) if (eski[a] !== undefined) x[a] = eski[a];
 			o.e = Object.assign({}, eski.e, { ["b" + eski.b]: x });
 		}
 		return o;
 	}
-	function gider2(n, gunB, g) {
+	// İşten çıkan c kaydından sonraki 3 gün başvuru bedeli ödemez
+	const bedelsiz = (r, at) => !!r && [r, ...Object.values(r.e || {})].some((x) => x.c && at >= x.b && at < x.b + CIKIS_BEDELSIZ);
+	function gider2(n, gunB, g, is) {
 		for (const [ii, kl] of Object.entries(gunB || {})) {
 			const il = ilanBul(n, ii);
 			if (il) for (const [k, t] of Object.entries(kl || {}))
-				if (k !== "!al" && t >= il.t && t < il.s) g[k] = (g[k] || 0) + ilBedel(il);
+				if (k !== "!al" && t >= il.t && t < il.s && !bedelsiz(is && is[k], t)) g[k] = (g[k] || 0) + ilBedel(il);
 		}
 	}
 	// kişi başına harcama: başvuru bedelleri (IADESIZ gününden önce kaybedilen iade) + kurs kayıtları (iptal iadesi eksi)
-	function giderler(basvuru, gider, simdiN) {
+	function giderler(basvuru, gider, simdiN, is) {
 		const g = {};
 		for (const [gn, gunB] of Object.entries(basvuru || {})) {
 			const n = +String(gn).slice(1);
 			if (!(n >= ILK) || n > simdiN) continue;
-			if (n >= ILAN2) { gider2(n, gunB, g); continue; }
+			if (n >= ILAN2) { gider2(n, gunB, g, is); continue; }
 			const s = kura(n, gunB);
 			for (const [k, b] of Object.entries(s.kisi))
 				if (n >= IADESIZ || n === simdiN || s.ilan[b.i].kazanan.has(k)) g[k] = (g[k] || 0) + BEDEL;
@@ -2399,7 +2464,7 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 	const seviye = (gun) => { let s = 0; for (let i = 1; i < 4; i++) if (gun >= SEVIYE[i][1]) s = i; return s; };
 	// PANEL (kullanıcı, 2026-11-21: "kararları sonra verip ekleyelim, 802'de hayata geçir"): oyun ile oyuncunun konuştuğu yer.
 	// Oyuncu bir görev ve nasıl yapacağını seçer, GERÇEK süreli sayaç başlar (sunucu saati), bitince sonuç gerekçesiyle gelir.
-	// Sonuçlar patronun beğenisini (0–100) değiştirir; bütün patronlar oyunun kendisi. Şeflik 29 Aralık'ta kalktı: yöneticilik YONETIM.
+	// Sonuçlar kariyer puanını (KARIYER) değiştirir. Şeflik 29 Aralık'ta kalktı: yöneticilik YONETIM.
 	// Panel görevleri, üç seçenekli risk (kararlar 4 ve 12 Aralık 2026). oyun_kurallari.gd OLAY/RISK ile AYNI: biri değişirse öteki de.
 	// Olay: [kimlik, alan (−1 hepsi), başlık, metin, süre (dk, gerçek), düşük, orta, yüksek riskli seçenek]
 	const OLAY = [
@@ -2424,32 +2489,124 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 		["o19", -1, "İyileştirme fikri", "İşi kolaylaştıracak bir fikriniz var.", 60, "Fikrini yaz, yönetime ilet", "Küçük bir deneme yap, sonucunu göster", "Fikrini hemen bütün bölümde uygula"],
 		["o20", -1, "Geciken teslimat", "Beklenen teslimat gecikti, iş duruyor.", 60, "Gecikmeyi bildir, yeni saat ver", "Teslimatı yapanı ara, hızlandır", "Teslimatı kendin almaya git"],
 	];
-	// [ad, temel başarısızlık riski %, enerji, başarıda beğeni, başarısızlıkta beğeni]
+	// [ad, temel başarısızlık riski %, enerji, başarıda puan, başarısızlıkta puan]
 	const RISK = [["Düşük risk", 33, 5, 3, -1], ["Orta risk", 50, 10, 5, -2], ["Yüksek risk", 66, 15, 11, -3]], OLAY_GUNLUK = 3;
-	const olayBul = (id) => OLAY.find((g) => g[0] === id);
-	function olaylar(alan, yapilan, k) {   // havuzdakiler görülmeden aynı olay gelmez; sıra kişiye göre karışık
-		const say = (id) => yapilan.filter((x) => x === id).length, h = OLAY.filter((g) => g[1] === -1 || g[1] === alan).map((g) => g[0]);
-		const enAz = Math.min(...h.map(say));
-		return karistir(h, "olay|" + k + "|" + enAz).filter((id) => say(id) === enAz).slice(0, 2).map(olayBul);
+	// Görev dosyaları (kullanıcı, 2026-12-31): gorev/<meslek no>.json mesleğin 50 görevi (no: M sırası; yeni meslek SONA eklenir),
+	// gorev/ortak.json genel (g), etkinlik (e), zekâ (z) ve sıralı (d) görevler. Kaynak: Gorev_Metinleri\_derle.py. Biçim OLAY gibi,
+	// sonda ek: {k koşul, m meslekler, s sonuç yazıları, n seçime göre ertesi günkü görev, z zekâ açıklaması}. Kimliği z ile başlayanın
+	// son rakamı doğru cevaptır. oyun_kurallari.gd gorev_dosya/olaylar/olay_sonuc ile AYNI: biri değişirse öteki de.
+	const KAR_GOREV = 1796968800000;   // kartopu görevleri bu andan sonra (Bayrak.KAR_TAM); deniz görevleri öncesinde. Karın bitiş tarihi gelince burası da değişir.
+	const ZEKA = [5, -2, 5];           // doğru, yanlış, enerji
+	// deneme sayfası üst klasörü taban alır; kendi klasörünü window.miniakentGorevYol ile verir
+	const gorevD = {}, mesNo = Object.fromEntries(Object.keys(M).map((m, i) => [m, i]));
+	function gorevDosya(ad) {   // dosya gelene kadar null; gelince ekran yenilenir (m802Surum)
+		if (gorevD[ad] === undefined) {
+			gorevD[ad] = null;
+			fetch((window.miniakentGorevYol || "gorev/") + ad + ".json", { cache: "no-cache" }).then((r) => { if (!r.ok) throw r.status; return r.json(); })
+				.then((v) => { gorevD[ad] = v; window.m802Surum = (window.m802Surum || 0) + 1; })
+				.catch((e) => { console.warn("gorev", ad, e); setTimeout(() => { delete gorevD[ad]; window.m802Surum = (window.m802Surum || 0) + 1; }, 15000); });
+		}
+		return gorevD[ad];
+	}
+	const olayBul = (id) => ((id[0] === "o" ? OLAY : gorevDosya(id[0] === "m" ? id.slice(1).split("_")[0] : "ortak")) || []).find((g) => g[0] === id);
+	// Paneldeki iki görev (dosyalar gelmediyse null). ol: panel kayıtları {s, c, b}. İlki sıralı görevin devamı (önceki gün başlamışsa),
+	// yoksa mesleğin görevi; ikincisi çoğunlukla genel, arada zekâ sorusu, etkinlik ya da sıralı görevin ilk adımı. En az görülenler önce.
+	function olaylar(alan, meslek, ol, k, now) {
+		const ortak = gorevDosya("ortak"), mes = meslek in mesNo ? gorevDosya(mesNo[meslek]) : [];
+		if (!ortak || !mes) return null;
+		const n = gunNo(now), say = {}, ek = (g) => (g && g[8]) || {};
+		let bugun = 0, son = null, ilk = null;
+		for (const o of ol) {
+			say[o.s] = (say[o.s] || 0) + 1;
+			if (gunNo(o.b) === n) bugun++;
+			if (o.s[0] === "d" && (!son || o.b > son.b)) son = o;
+		}
+		const t = k + "|" + n + "|" + bugun;
+		const uygun = (g) => (g[1] === -1 || g[1] === alan) && (!ek(g).m || ek(g).m.includes(meslek)) && (!ek(g).k || (ek(g).k === "kar") === (now >= KAR_GOREV));
+		const h = { g: OLAY.filter(uygun), e: [], z: [], d: [] };
+		for (const g of ortak) {
+			const id = g[0];
+			if (uygun(g) && (id[0] === "g" || id[0] === "e" || !say[id] && (id[0] === "z" || id.length === 2))) h[id[0]].push(g);   // zekâ ve sıralı görev bir kez
+		}
+		if (son) {
+			const g = olayBul(son.s);
+			if (ek(g).n && uygun(g)) {
+				h.d = [];   // sıralı görev bitmeden yenisi başlamaz
+				if (gunNo(son.b) < n) ilk = olayBul(ek(g).n[Math.max(0, Math.min(2, +son.c || 0))]);
+			}
+		}
+		const sec = (l, s) => { const enAz = Math.min(...l.map((g) => say[g[0]] || 0)); return karistir(l.filter((g) => (say[g[0]] || 0) === enAz), s + t)[0]; };
+		if (!ilk) ilk = sec(mes.length ? mes : h.g, "ilk|");
+		h.g = h.g.filter((g) => g !== ilk);
+		const tur = "zzeeddgggg"[Math.floor(rastgele("tur|" + t)() * 10)];
+		return [ilk, sec(h[tur].length ? h[tur] : h.g, "iki|")];
+	}
+	const olayEnerji = (id, c) => id[0] === "z" ? ZEKA[2] : RISK[c][2];
+	// seçeneğin altındaki satır
+	const olayAlt = (id, c, e, hz, u) => id[0] === "z" ? `Kariyer puanı doğruysa +${ZEKA[0]}, yanlışsa −${-ZEKA[1]} · Enerji −${ZEKA[2]}`
+		: `${RISK[c][0]} · Başarı şansın %${100 - olayRisk(c, e, hz, u)} · Kariyer puanı +${RISK[c][3]} / −${-RISK[c][4]} · Enerji −${RISK[c][2]}`;
+	function olayYazi(o, now) {   // sonuç kartının yazısı
+		const g = olayBul(o.s), c = Math.max(0, Math.min(2, +o.c || 0)), ok = !!o.r.ok, e = (g && g[8]) || {};
+		if (!g) return "";
+		if (e.z) return ok ? `Cevabın doğru: ${g[5 + c]}. ${e.z}` : `Cevabın: ${g[5 + c]}. Doğrusu: ${g[5 + +g[0].slice(-1)]}. ${e.z}`;
+		return `${g[5 + c]}. ${e.s ? e.s[c][ok ? 0 : 1] : olayNeden(o, ok)} Başarı şansın %${100 - o.r.p} idi.` + (e.n && gunNo(o.b) === gunNo(now) ? " Bu işin devamı sıradaki 12:00'de gelir." : "");
 	}
 	// temel risk + kişinin durumu (en çok 8 puan; karardaki örnek: dinlenmiş Usta 33 → 25, yorgun yeni başlayan 41)
 	const olayRisk = (c, e, hz, u) => Math.floor(RISK[c][1] - (e + hz) / 20 + 3 - 2 * Math.min(u, 3) + 0.5);
 	function olaySonuc(id, o) {   // sonuç seçim anında bellidir (kaydın kimliğinden)
+		if (o.s && o.s[0] === "z") return { ok: +o.c === +o.s.slice(-1), p: 0, bg: ZEKA[+o.c === +o.s.slice(-1) ? 0 : 1] };   // zekâ sorusu: kura yok
 		const c = Math.max(0, Math.min(2, +o.c || 0)), p = olayRisk(c, +o.e || 0, +o.h || 0, +o.u || 0), ok = rastgele("olay|" + id)() * 100 >= p;
 		return { ok, p, bg: RISK[c][ok ? 3 : 4] };
 	}
 	const olayNeden = (o, ok) => ok ? (o.e >= 0 ? "Dinlenmiştin, işin üstesinden geldin." : "Yorgundun ama başardın.")
 		: o.e < 0 ? "Enerjin düşüktü." : o.h < 0 ? "Huzurun düşüktü." : (+o.u || 0) < 1 ? "Bu işte daha deneyimin az." : "Risk vardı, bu kez olmadı.";
 	const dakikaYaz = (d) => d < 60 ? d + " dakika" : Math.floor(d / 60) + " saat" + (d % 60 ? " " + d % 60 + " dakika" : "");
-	// beğeni: sonuçların zaman sırasıyla toplamı, 0–100 arasında. isB: şimdiki işin başlangıcı; beğeni şirkete aittir, iş değişince sıfırdan başlar
-	function begeni(olaylar, isB) {
-		let b = 0;
-		for (const o of Object.values(olaylar || {}).filter((x) => x && x.r && !(x.b < isB)).sort((x, y) => x.b - y.b))
-			b = Math.max(0, Math.min(100, b + (+o.r.bg || 0)));
-		return b;
+	// KARİYER PUANI (kullanıcı, 2026-12-31): görevlerin puanı 0–1.000, iş değişince silinmez; basamak maaşa ek getirir, her görev
+	// ekin üçte birini kazandırır. Oyuna girilen (uzm günü olan) ama görev başlatılmayan gün −5. Puan basamak sınırının 20 altına
+	// inince basamak düşer. oyun_kurallari.gd kariyer/cikis/tazminat ile AYNI: biri değişirse öteki de.
+	const KARIYER = [[0, 0], [50, 2], [150, 4], [300, 6], [600, 8], [1000, 10]], KARIYER_ILK = "20261231", KARIYER_BOS = 5, KARIYER_PAY = 20;
+	function kariyer(olaylar, uzm, simdi) {   // {p: puan, s: basamak}
+		const l = [], dolu = new Set(), bugun = gunAnah(simdi);
+		for (const o of Object.values(olaylar || {})) if (o && o.b) {
+			dolu.add(gunAnah(o.b));
+			if (o.r) l.push([o.b, +o.r.bg || 0]);
+		}
+		for (const d of new Set(Object.values(uzm || {}).flatMap((x) => Object.keys(x || {}))))
+			if (d >= KARIYER_ILK && d < bugun && !dolu.has(d)) l.push([Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6)) + 9 * 3600e3 + GUN - 1, -KARIYER_BOS]);
+		let p = 0, s = 0;
+		for (const [, f] of l.sort((x, y) => x[0] - y[0])) {
+			p = Math.max(0, Math.min(1000, p + f));
+			while (s < 5 && p >= KARIYER[s + 1][0]) s++;
+			while (s > 0 && p <= KARIYER[s][0] - KARIYER_PAY) s--;
+		}
+		return { p, s };
 	}
-	return { ALAN, M, UCRET, AY0, GUN, ILK, KADRO, BEDEL, IADESIZ, SEVIYE, TUR, KURS, gunNo, gunAnah, ilanlar, kura, giderler, ILAN2, KILIT, GUNLUK_BASVURU, ilanlar2, ilanBedel, ilanAylik, ilanDurum, ilanSart, ilanBasvurulari, ilanKazanilan, isYaz, koltuklar, koltukUygun, isBilgi, ilanBul, ilanAd, ilBedel, gorevBitti, seviye,
-		OLAY, RISK, OLAY_GUNLUK, olayBul, olaylar, olayRisk, olaySonuc, olayNeden, dakikaYaz, begeni };
+	// oran: kıdem ve uzmanlıkla maaş çarpanı
+	const aylikMaas = (r, oran) => { const m = isBilgi(r); return m ? isUcret(r) * 120 * oran : 0; };
+	const kariyerEk = (r, oran, s) => Math.floor(aylikMaas(r, oran) * KARIYER[s][1] / 300 + 0.5);   // bir görevin payı
+	// SÜRPRİZ İŞTEN ÇIKARILMA (kullanıcı, 2026-12-31): işe gireli 30 gün olanın her gerçek gün %1 ihtimali; 1 gün önceden haber verilir.
+	// Yönetici, son 3 gündür girmeyen ve son 60 günde çıkarılan muaf. Çıkan is kaydı: m "", c 1 (temel ücret, iş kilidi yok).
+	const CIKIS_YUZDE = 1, CIKIS_MUAF = 30, CIKIS_ARA = 60, CIKIS_BEDELSIZ = 3 * GUN;
+	function cikis(r, k, uzm, simdi) {   // {haber, t} (ms) ya da null
+		if (!isBilgi(r) || r.rb || r.isl) return null;   // isl: oyuncu işletmesi, kararı patron verir
+		const son = Math.max(0, ...Object.values(r.e || {}).filter((x) => x.c).map((x) => x.b));
+		for (let n = Math.max(gunNo(r.b) + CIKIS_MUAF, son ? gunNo(son) + CIKIS_ARA : 0); n <= gunNo(simdi); n++) {
+			const haber = AY0 + n * GUN;
+			if (rastgele("cikis|" + k + "|" + n)() * 100 < CIKIS_YUZDE
+				&& [1, 2, 3].some((g) => Object.values(uzm || {}).some((x) => x && x[gunAnah(haber - g * GUN)]))) return { haber, t: haber + GUN };
+		}
+		return null;
+	}
+	function tazminat(r, t, oran) {   // aynı şirkette geçen her oyun yılı (30 gerçek gün) için 1 aylık maaş
+		let bas = r.b;
+		for (const x of Object.values(r.e || {}).sort((a, b) => b.b - a.b)) { if (x.c || x.y !== r.y) break; bas = x.b; }
+		return Math.floor(aylikMaas(r, oran) * (t - bas) / GUN / 30 + 0.5);
+	}
+	const cikisYaz = (r, t) => Object.assign(isYaz(r, r.n, { m: "", i: -1, yer: "" }, t), { c: 1, d: 1 });
+	// "Hemen Al" haber gününden çıkıştan sonraki 3. güne kadar kapalı
+	const hemenKapali = (r, k, uzm, simdi) => !!cikis(r, k, uzm, simdi) || bedelsiz(r, simdi);
+	return { zam, oyunYili, isUcret, ilanUcret, kursUcret, KAZA, KAZA_ALAN, ALAN, M, UCRET, AY0, GUN, ILK, KADRO, BEDEL, IADESIZ, SEVIYE, TUR, KURS, gunNo, gunAnah, ilanlar, kura, giderler, ILAN2, KILIT, GUNLUK_BASVURU, ilanlar2, ilanBedel, ilanAylik, ilanDurum, ilanSart, ilanBasvurulari, ilanKazanilan, isYaz, koltuklar, koltukUygun, isBilgi, ilanBul, ilanAd, ilBedel, gorevBitti, seviye,
+		OLAY, RISK, OLAY_GUNLUK, olayBul, olaylar, olayRisk, olaySonuc, olayNeden, olayEnerji, olayAlt, olayYazi, gorevD, dakikaYaz, KARIYER, KARIYER_BOS, kariyer, kariyerEk, cikis, tazminat, cikisYaz, bedelsiz, hemenKapali };
 })();
 		</script>
 		<script>
@@ -2669,6 +2826,14 @@ body.mk-foto #mk-cerez, body.mk-foto #kontrol, body.mk-foto #yk-ilk, body.mk-fot
 #mkb .tanitim .noktalar i.bu { background: var(--yazi); }
 #mkb .sekmeler { display: flex; gap: 4px; }
 #mkb .sekmeler button { flex: 1; padding: 7px 4px; border-radius: 10px; border: 2px solid var(--kenar); background: transparent; font-weight: 800; font-size: 11px; }
+#mkb .sekmeler.sar { flex-wrap: wrap; }
+#mkb .sekmeler.sar button { flex: 1 1 auto; padding: 7px 8px; }
+#mkb .vrl-d { display: flex; flex-wrap: wrap; gap: 8px; }
+#mkb .vrl-d button { flex: 1 1 40%; padding: 9px 10px; border-radius: 12px; border: 2px solid var(--kenar); background: transparent; font-weight: 800; font-size: 11.5px; }
+#mkb .vrl-d button:first-child { background: var(--yazi); color: var(--krem2); }
+#mkb .vrl-d button:disabled { opacity: .45; }
+#mkb .vrl-g { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 12px; border: 2px solid var(--kenar); background: var(--krem2); color: var(--yazi); font: 700 16px var(--fm, inherit); }
+body.gece #mkb .vrl-d button { border-color: var(--yazi); }
 #mkb .sekmeler button.secili { background: var(--yazi); color: var(--krem2); }
 #mkb .kiy-sekmeler { flex-wrap: wrap; }
 #mkb .kiy-sekmeler button { flex: 1 0 auto; }
@@ -3373,7 +3538,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 	}
 	const kadrosu = (h) => { const v = m8(); return v ? v.is[anah8(h)] || null : null; };
 	function meslekCip(h, meslek) {
-		const r = kadrosu(h), m = r ? r.m : meslek && meslek !== "—" ? meslek : "";
+		const k = kadrosu(h), r = k && !k.c ? k : null, m = r ? r.m : meslek && meslek !== "—" ? meslek : "";
 		return `<em class="kd ${r ? "kadrolu" : ""}">${m ? esc(m) + " · " : ""}${r ? "Kadrolu" : "Geçici"}</em>`;
 	}
 	// PANEL (kullanıcı, 2026-11-21; kurallar window.M802 OLAY/RISK): oyun ile oyuncunun konuştuğu yer
@@ -3384,20 +3549,22 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 	function panelBilgi() {
 		const v = m8(), M8 = window.M802;
 		if (!v) return null;
-		const K = v.K, benim = v.is[K], mr = benim ? M8.isBilgi(benim) : M8.M[(bilgi && bilgi.meslek) || ""];
+		const K = v.K, benim = v.is[K] && !v.is[K].c ? v.is[K] : null, mr = benim ? M8.isBilgi(benim) : M8.M[(bilgi && bilgi.meslek) || ""];
 		const uzG = benim && mr ? Object.keys((v.uzm[K] || {})["a" + mr[1]] || {}).length : 0;
-		const yer = (benim && benim.y) || (bilgi && bilgi.isyeri) || "";
-		return { v, M8, K, benim, mr, alan: mr ? mr[1] : -1, uz: Math.min(150, uzG) / 10, yer, bg: M8.begeni(v.panel, benim ? benim.b : 0) };
+		return { v, M8, K, benim, mr, alan: mr ? mr[1] : -1, uz: Math.min(150, uzG) / 10, kp: M8.kariyer(v.panel, v.uzm[K], miniakentSimdi()) };
 	}
-	const olayAlt = (M8, c, d, uz) => { const y = M8.RISK[c]; return `${y[0]} · Başarı şansın %${100 - M8.olayRisk(c, d.enerji || 0, d.huzur || 0, uz)} · Beğeni +${y[3]} / −${-y[4]} · Enerji −${y[2]}`; };
 	function panel802() {
 		const pb = panelBilgi(), d = dur();
 		if (!pb) return `<p class="bilgi">Yükleniyor…</p>`;
 		if (!d) return DURUM_YOK;
-		const { v, M8, K, alan, yer, bg } = pb, now = miniakentSimdi(), n = M8.gunNo(now);
+		const { v, M8, K, benim, alan, kp } = pb, now = miniakentSimdi(), n = M8.gunNo(now);
 		const ol = Object.entries(v.panel || {}).map(([id, o]) => Object.assign({ id }, o)).filter((o) => o && o.b).sort((a, b) => b.b - a.b);
-		let h = `<div class="kutu"><span class="etiket">Patronun beğenisi</span><div class="satir"><span>${esc(yer || "İş yeri")} · Yönetim</span><b>${bg} / 100</b></div>${ada(bg / 100)}
-			<span class="kucuk">Görevlerin sonucu beğeniyi artırır ya da azaltır.</span></div>`;
+		const e = bilgi && bilgi.ekonomi, oran = (e ? 1 + (e.kidem + e.ustalik) / 100 : 1) * M8.zam(now), sonra = M8.KARIYER[kp.s + 1], bugun = ol.filter((o) => M8.gunNo(o.b) === n).length;
+		const ck = M8.cikis(benim, K, v.uzm[K], now), son = v.is[K];
+		let h = ck && now < ck.t ? `<div class="kutu"><b>Şirketin küçülüyor</b><p class="bilgi">İşin ${sure(ck.t - now)} sonra bitiyor. ${papel(M8.tazminat(benim, ck.t, oran))} tazminat alacaksın. Şimdiden yeni ilanlara başvurabilirsin.</p></div>`
+			: son && son.c === 1 ? `<div class="kutu"><b>İşten çıkarıldın</b><p class="bilgi">Şirketin küçüldü, işin bitti. Tazminatın yattı. Yeni ilanlara başvurabilirsin.${M8.bedelsiz(son, now) ? " İlk 3 gün başvuru ücretsiz." : ""}</p></div>` : "";
+		h += `<div class="kutu"><span class="etiket">Kariyer puanı</span><div class="satir"><span>Maaş eki %${M8.KARIYER[kp.s][1]}</span><b>${sayi(kp.p)} / 1.000</b></div>${ada(kp.p / 1000)}
+			<span class="kucuk">${sonra ? `${sayi(sonra[0])} puanda maaş ekin %${sonra[1]} olur. ` : ""}Her görev o günkü ekin üçte birini kazandırır.${benim && !bugun && kp.p ? ` Bugün görev almazsan ${M8.KARIYER_BOS} puan kaybedersin.` : ""}</span></div>`;
 		// süren görev ya da yeni görevler
 		const aktif = ol.find((o) => !o.r);
 		if (aktif) {
@@ -3406,30 +3573,73 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 				<div class="satir"><span>${kalan > 0 ? "Sonuca kalan" : "Sonuç hesaplanıyor…"}</span><b ${kalan > 0 ? `data-p802bit="${aktif.bit}"` : ""}>${kalan > 0 ? kalanYaz(kalan) : ""}</b></div>
 				${ada(1 - Math.max(0, kalan) / ((g ? g[4] : 60) * 60000))}<span class="kucuk">Sayfayı kapatabilirsin; süre gerçek zamanla işler.</span></div>`;
 		} else {
-			const bugun = ol.filter((o) => M8.gunNo(o.b) === n).length;
-			h += `<div class="bolum">Yeni görevler</div><p class="bilgi">Bugün ${bugun} / ${M8.OLAY_GUNLUK} görev · sonuç süre bitince gelir</p>`;
-			if (bugun >= M8.OLAY_GUNLUK) h += `<p class="bilgi">Bugünkü görev hakkın bitti. Yeni görevler 12:00'de.</p>`;
-			else for (const g of M8.olaylar(alan, ol.map((o) => o.s), K))
+			h += `<div class="bolum">Yeni görevler</div>`;
+			if (benim) h += `<p class="bilgi">Bugün ${bugun} / ${M8.OLAY_GUNLUK} görev · sonuç süre bitince gelir</p>`;
+			if (!benim) h += `<p class="bilgi">Görevler bir işe girince açılır. İlanlar sayfasından başvurabilirsin.</p>`;
+			else if (bugun >= M8.OLAY_GUNLUK) h += `<p class="bilgi">Bugünkü görev hakkın bitti. Yeni görevler 12:00'de.</p>`;
+			else for (const g of M8.olaylar(alan, benim.m || "", ol, K, now) || [])
 				h += `<div class="kutu"><b>${esc(g[2])}</b><p class="bilgi">${esc(g[3])} Süre: ${M8.dakikaYaz(g[4])}.</p>${M8.RISK.map((y, c) => `<button class="git" data-p802="${g[0]}|${c}"><b>${esc(g[5 + c])}</b>
-					<span>${olayAlt(M8, c, d, pb.uz)}</span></button>`).join("")}</div>`;
+					<span>${M8.olayAlt(g[0], c, d.enerji || 0, d.huzur || 0, pb.uz)}</span></button>`).join("")}</div>`;
 		}
 		// sonuçlar: gerekçesiyle
 		const biten = ol.filter((o) => o.r).slice(0, 5);
 		if (biten.length) {
 			h += `<div class="bolum">Sonuçlar</div>`;
 			for (const o of biten) {
-				const g = M8.olayBul(o.s), ok = !!o.r.ok, bgd = +o.r.bg || 0;
-				h += `<div class="kutu"><div class="satir"><span>${esc(g ? g[2] : "")}</span><b>${ok ? "Başarılı" : "Başarısız"} · ${bgd >= 0 ? "+" : "−"}${Math.abs(bgd)} beğeni</b></div>
-					<span class="kucuk">${esc(g ? g[5 + o.c] : "")}. ${M8.olayNeden(o, ok)} Başarı şansın %${100 - o.r.p} idi.</span></div>`;
+				const g = M8.olayBul(o.s), ok = !!o.r.ok, bgd = +o.r.bg || 0, ek = (v.gider[K] || {})["k" + o.id];
+				h += `<div class="kutu"><div class="satir"><span>${esc(g ? g[2] : "")}</span><b>${ok ? "Başarılı" : "Başarısız"} · ${bgd >= 0 ? "+" : "−"}${Math.abs(bgd)} puan${ek ? ` · +${papel(-ek.n)}` : ""}</b></div>
+					<span class="kucuk">${esc(M8.olayYazi(o, now))}</span></div>`;
 			}
 		}
 		return h;
 	}
+	// Ev, mülk, banka, işletme, günlük program (kullanıcı, 2026-12-31): kartları oyun hazırlar (scripts/varlik.gd sayfa), burada yalnız
+	// çizilir; uygulamadaki _varlik_ciz (ana_ekran.gd) ile AYNI düzen.
+	const vrlVeri = {}, vrlGiris = {};
+	let vrlCizim = false, vrlSurum = -1;
+	const vrlVar = () => S8 && !U && !!m8() && typeof window.miniakentVarlikSayfa === "function";
+	const SEK = {
+		panel: [["is", "İş"], ["ozel", "Özel hayat"], ["yokken", "Sen yokken"]],
+		ilan: [["is", "İş"], ["ev", "Ev"], ["mulk", "Mülk"], ["isletme", "İşletme"]],
+		finans: [["ozet", "Özet"], ["fazla", "Fazla mesai"], ["banka", "Banka"], ["hafta", "Bu hafta"]],
+		etkinlik: [["liste", "Etkinlikler"], ["program", "Günlük program"]] };
+	const SEK_UST = { panel: "ekip", ilan: "is_ust" };   // ilk sekmenin üstüne gelen kartlar
+	const sekSec = {};
+	function vrlCiz(ad) {
+		if (!vrlVar()) return "";
+		vrlCizim = true;
+		try { window.miniakentVarlikSayfa(ad); } finally { vrlCizim = false; }
+		return (vrlVeri[ad] || []).map((x) => {
+			if (x.b) return `<div class="bolum">${esc(x.b)}</div>`;
+			if (x.p) return `<p class="bilgi">${esc(x.p)}</p>`;
+			if (x.sec) return `<div class="sekmeler sar">${x.sec.map((y) => `<button class="${y[2] ? "secili" : ""}" data-vrl="${esc(y[1])}">${esc(y[0])}</button>`).join("")}</div>`;
+			if (x.g) return `<input class="vrl-g" data-vrlg="${esc(x.g.id)}" placeholder="${esc(x.g.ip)}" maxlength="40" ${x.g.tur === "sayi" ? `inputmode="numeric"` : ""} autocomplete="off" value="${esc(vrlGiris[x.g.id] || "")}">`;
+			const k = x.k;
+			if (!k) return "";
+			return `<div class="kutu">${k.bas ? `<b>${esc(k.bas)}</b>` : ""}${k.s.map((y) => `<div class="satir"><span>${esc(y[0])}</span><b>${esc(y[1])}</b></div>`).join("")}${k.ada != null ? ada(k.ada) : ""}
+				${k.p ? `<p class="bilgi">${esc(k.p)}</p>` : ""}${k.d.length ? `<div class="vrl-d">${k.d.map((y) => `<button data-vrl="${esc(y.e)}" data-vona="${esc(y.a)}" data-vad="${esc(k.bas)}" ${y.k ? "disabled" : ""}>${esc(y.y)}</button>`).join("")}</div>` : ""}</div>`;
+		}).join("");
+	}
+	function sekmeli(ad, ilk) {
+		if (!vrlVar()) return ilk();
+		const l = SEK[ad], s = sekSec[ad] || l[0][0], rz = window.miniakentVarlikRozet || {};
+		if (ad === "panel" && s !== "yokken" && window.miniakentVarlikGoruldu) setTimeout(() => window.miniakentVarlikGoruldu(s), 0);
+		return `<div class="sekmeler sar">${l.map((x) => { const n = ad !== "panel" ? 0 : x[0] === "yokken" ? (rz.is || 0) + (rz.ozel || 0) : rz[x[0]] || 0;
+			return `<button class="${x[0] === s ? "secili" : ""}" data-vsek="${ad}|${x[0]}">${x[1]}${n ? ` (${n})` : ""}</button>`; }).join("")}</div>`
+			+ (s === l[0][0] ? (SEK_UST[ad] ? vrlCiz(SEK_UST[ad]) : "") + ilk() : vrlCiz(s));
+	}
+	window.miniakentVarlikGeldi = (ad, l) => { vrlVeri[ad] = l; if (!vrlCizim && sayfaAd) ciz(); };
+	window.miniakentVarlikCevap = (y) => {
+		if (y) { onay802("Olmadı", y, "Tamam", false, () => {}); }
+		else ciz();
+	};
+	const yaziyor = () => { const a = document.activeElement; return !!a && a.tagName === "INPUT" && $("mkb-icerik").contains(a); };
 	let kurslarAcik = false;
 	// Kariyer ilanları (uygulamadaki _ilan2_ciz ile aynı düzen)
 	let ilanHepsi = false;
 	function ilan2Ciz(v, M8, now, n, K, para) {
 		const ki = v.is[K], kilit = ki && ki.y && !ki.d ? Math.max(0, ki.b + M8.KILIT - now) : 0, uz = v.uzm[K] || {};
+		const ucretsiz = M8.bedelsiz(ki, now), alKapali = M8.hemenKapali(ki, K, uz, now);
 		let h = "";
 		if (kilit) for (const x of M8.ilanKazanilan(K, v.basvuru, now)) if (x.il.s >= ki.b && !(x.n === ki.n && x.il.key === (ki.sb || "i" + ki.i)))
 			h += `<div class="kutu"><p class="bilgi">${esc(M8.ilanAd(x.il))} · ${esc(x.il.yer)} ilanını da kazandın. Bu işi seçersen şimdiki işinden ayrılırsın.</p><div class="ikili"><button class="evet" data-issec="${x.n}|${x.il.key}">Bu işi seç</button></div></div>`;
@@ -3444,10 +3654,11 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 			(eksik ? oteki : uygun).push([g, il, eksik]);
 		}
 		const kart = ([g, il, eksik]) => {
-			const m = il.rb ? [il.g, il.al] : M8.M[il.m], d = M8.ilanDurum(g, il, v.basvuru["g" + g], now), ben = d.kisi.includes(K), bedel = M8.ilBedel(il), hemen = il.rb ? 0 : M8.ilanAylik(il.m);
-			return `<div class="i8 iki ${ben ? "secili" : ""}"><b>${esc(M8.ilanAd(il))}</b><span class="fiyat">Saatlik ${papel(M8.UCRET[m[0]])}</span><small>${esc(il.yer)} · ${esc(M8.ALAN[m[1]])}</small>
+			const m = il.rb ? [il.g, il.al] : M8.M[il.m], d = M8.ilanDurum(g, il, v.basvuru["g" + g], now), ben = d.kisi.includes(K), bedel = ucretsiz ? 0 : M8.ilBedel(il), hemen = il.rb ? 0 : M8.ilanAylik(il, now);
+			return `<div class="i8 iki ${ben ? "secili" : ""}"><b>${esc(M8.ilanAd(il))}</b><span class="fiyat">Saatlik ${papel(Math.round(M8.ilanUcret(il) * M8.zam(now)))}</span><small>${esc(il.yer)} · ${esc(M8.ALAN[m[1]])}</small>
+				<small>Mesleki risk: ${M8.KAZA[M8.KAZA_ALAN[m[1]]][0]}</small>
 				<small>${d.sayi} başvuru · ${d.hemen || il.rb ? 1 : 2} kadro · kalan ${sure(il.s - now)}</small>${il.rb ? "<small>Görev süresi 60 gün. Süre bitince koltuk yeniden ilana çıkar.</small>" : ""}${eksik ? `<small>${esc(eksik)}</small>`
-				: `<div class="dg"><button data-ib="${g}|${il.key}" ${ben || kilit || bugun >= M8.GUNLUK_BASVURU || para < bedel ? "disabled" : ""}>${ben ? "Başvurdun" : "Başvur · " + papel(bedel)}</button>${il.rb ? "" : `<button data-ih="${g}|${il.key}" ${d.hemen || kilit || para < hemen ? "disabled" : ""}>${d.hemen ? "Alındı" : "Hemen Al · " + papel(hemen)}</button>`}</div>`}</div>`;
+				: `<div class="dg"><button data-ib="${g}|${il.key}" ${ben || kilit || bugun >= M8.GUNLUK_BASVURU || para < bedel ? "disabled" : ""}>${ben ? "Başvurdun" : "Başvur · " + (bedel ? papel(bedel) : "Ücretsiz")}</button>${il.rb ? "" : `<button data-ih="${g}|${il.key}" ${d.hemen || kilit || alKapali || para < hemen ? "disabled" : ""}>${d.hemen ? "Alındı" : "Hemen Al · " + papel(hemen)}</button>`}</div>`}</div>`;
 		};
 		const sirala = (a, b) => a[1].s - b[1].s;
 		const yon = M8.koltuklar(n, v.is, v.uzm).filter((il) => M8.koltukUygun(il.al, il.gerek, Object.keys(uz["a" + il.al] || {}).length, ki));
@@ -3501,7 +3712,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		h += `<button class="k-ac" data-kurslar="1"><span>Kurslar</span><span>${kurslarAcik ? "▴" : "▾"}</span></button>`;
 		if (kurslarAcik) for (const [id, ad, tur, once] of M8.KURS) {
 			if (v.yet[id]) continue;
-			const [tad, ucret, gun] = M8.TUR[tur], kapali = !!v.kurs || (once && !v.yet[once]) || para < ucret;
+			const [tad, , gun] = M8.TUR[tur], ucret = M8.kursUcret(tur, now), kapali = !!v.kurs || (once && !v.yet[once]) || para < ucret;
 			h += `<div class="i8"><b>${esc(ad)}</b><small>${esc(tad)} · ${gun} gün</small><small>${papel(ucret)}</small>
 				<button data-k802="${esc(id)}" ${kapali ? "disabled" : ""}>${once && !v.yet[once] ? esc(kad(once)) + " gerekir" : "Başla"}</button></div>`;
 		}
@@ -3515,14 +3726,14 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 	const ETK_GRUP = [
 		["Su Sporları Merkezi", ["jetski", "jetski_p", "banana", "parasailing"]],
 		["Lunapark", ["lunapark", "luna_dolap", "luna_atli", "luna_gemi", "luna_salincak", "luna_kule", "luna_oto"]],
-		["Yılbaşı Ağacı", ["kartopu", "kartopu_mac", "kardan_adam"]]];
+		["Yılbaşı Ağacı", ["yilbasi_gece", "kartopu", "kartopu_mac", "kardan_adam"]]];
 	function etkinlikUretim(d, adi, iste) {
 		const satir = (ad, dugme) => `<div class="etk-s"><div class="ad">${ad}</div>${dugme}</div>`;
 		let h = "";
 		if (d.aktif) {
 			const a = d.aktif, sur = a.asama === "suruyor";
 			const as = a.asama === "yol" ? "Yolda" : a.asama === "bekliyor" ? `Kalkışı bekliyor · ${a.kalan} sn`
-				: a.asama === "soru" ? "Parkur mu, Serbest mi?" : (a.id === "kartopu" || a.id === "kartopu_mac" || a.id === "kardan_adam" ? "Katılıyor" : `Katılıyor · ${Math.max(1, Math.ceil(a.kalan / 60))} dakika kaldı`);
+				: a.asama === "soru" ? "Parkur mu, Serbest mi?" : (a.id === "kartopu" || a.id === "kartopu_mac" || a.id === "kardan_adam" || a.id === "yilbasi_gece" ? "Katılıyor" : `Katılıyor · ${Math.max(1, Math.ceil(a.kalan / 60))} dakika kaldı`);
 			h += `<div class="etk-s"><div class="ad">${esc(adi(a.id))}<small>${as}</small></div>
 				${a.asama === "soru" ? `<button data-jskip="1">Parkur</button><button data-jskip="0">Serbest</button>` : ""}
 				<button data-etkvazgec="1">${sur ? "Çık" : "Vazgeç"}</button></div>`;
@@ -3636,7 +3847,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 			<p class="bilgi">Mesai bitince karakterin eve döner.</p><p class="bilgi">Betada karakter henüz seçilen yere gitmez.</p>`;
 		}],
 		gorunus: ["Görünüş", () => kiyafetPanel() + (kostumVar() ? kostumIzgara(karakter) : "")],
-		finans: ["Karakterim", () => {
+		finans: ["Karakterim", () => sekmeli("finans", () => {
 			const e = bilgi && bilgi.ekonomi;
 			// kısa kart (kullanıcı, 2026-11-20): üstte durum + ince mesai şeridi; Bakiye · Bu ay maaş · Kıdem; İş · Ev yan yana
 			// (dokununca oraya gidilir, 2026-11-18); bu ayın ayrıntısı kapalı başlar
@@ -3656,24 +3867,25 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 				${ek.map((x) => `<div class="satir"><span>${x[0]}</span><b>${papel(x[1])}</b></div>`).join("")}</div>`;
 			if (U) return h;   // beta: Finans yalnız bakılır, fazla mesai yok (uygulamadaki gibi)
 			const d = dur();
-			if (d) {   // fazla mesai (kullanıcı, 2026-11-17): hafta içi mesaiden sonra en çok 2, tatil günü en çok 4 saat; saatlik ücretin 1,5 katı
+			if (d && !vrlVar()) {   // fazla mesai (kullanıcı, 2026-11-17): hafta içi mesaiden sonra en çok 2, tatil günü en çok 4 saat; saatlik ücretin 1,5 katı
 				const f = d.fazla, sec = (n, s, a, b2) => `<button class="${s === n ? "secili" : ""}" data-fmsec="${a}|${b2}">${n ? n + " saat" : "Yok"}</button>`;
 				h += `<div class="bolum">Fazla mesai</div><div class="kutu"><p class="bilgi">Saatlik ${papel(f.saatlik)} (ücretinin 1,5 katı). Fazla mesai enerjini ve huzurunu daha çok düşürür.</p>
 					<span class="etiket">Hafta içi (mesaiden sonra)</span><div class="sekmeler">${[0, 1, 2].map((n) => sec(n, f.h, n, f.t)).join("")}</div>
 					<span class="etiket">Tatil günü</span><div class="sekmeler">${[0, 1, 2, 3, 4].map((n) => sec(n, f.t, f.h, n)).join("")}</div></div>`;
 			}
 			return h;
-		}],
+		})],
 		durum: ["Karakterim", () => {
 			const d = dur();
 			if (!d) return DURUM_YOK;
 			return (d.hastane ? `<div class="kutu"><span class="etiket">Hastanede</span><p class="bilgi">Taburcu olmana ${Math.ceil(d.hastane / 60)} dakika kaldı.</p></div>` : "")
+				+ (d.kaza ? `<div class="kutu"><span class="etiket">İş kazası</span><p class="bilgi">Bugün iş kazası geçirdin. Sağlığın 20 düştü.</p></div>` : "")
 				+ tbar("Durum", "Kötü", "İyi", d.durum) + tbar("Enerji", "Yorgun", "Enerjik", d.enerji)
 				+ tbar("Huzur", "Stresli", "Huzurlu", d.huzur) + tbar("Sağlık", "Hasta", "Sağlıklı", d.saglik)
-				+ `<p class="bilgi">Durum; enerji, huzur ve sağlığın ortalamasıdır. Enerji ya da huzur çok düşerse sağlık bozulur; sağlık çok düşerse karakterin hastaneye kaldırılır (${papel(3000)}).</p>`;
+				+ `<p class="bilgi">Durum; enerji, huzur ve sağlığın ortalamasıdır. Enerji ya da huzur çok düşerse sağlık bozulur; sağlık çok düşerse karakterin hastaneye kaldırılır (${papel(d.hs_ucret || 3000)}).</p>`;
 		}],
 		// Etkinlikler (kullanıcı, 2026-11-17): yer seçilir, karakter yürüyerek ya da doğrudan (taksi) gider, 1 oyun saati katılır
-		etkinlik: ["Karakterim", () => {
+		etkinlik: ["Karakterim", () => sekmeli("etkinlik", () => {
 			const d = dur();
 			if (!d) return DURUM_YOK;
 			const adi = (id) => (d.yerler.find((y) => y.id === id) || {}).ad || id;
@@ -3684,7 +3896,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 				<button class="kucuk-d" data-girlband="1" ${gbKapali(iste) ? "disabled" : ""}>Girlband Ol</button></div>${halkaDugme(karakter)}`;
 			if (d.aktif) {
 				const a = d.aktif, sur = a.asama === "suruyor";
-				const as = a.asama === "yol" ? "Yolda" : a.asama === "bekliyor" ? `Kalkışı bekliyor · ${a.kalan} sn` : (a.id === "kartopu" || a.id === "kartopu_mac" || a.id === "kardan_adam" ? "Katılıyor" : `Katılıyor · ${Math.max(1, Math.ceil(a.kalan / 60))} dakika kaldı`);
+				const as = a.asama === "yol" ? "Yolda" : a.asama === "bekliyor" ? `Kalkışı bekliyor · ${a.kalan} sn` : (a.id === "kartopu" || a.id === "kartopu_mac" || a.id === "kardan_adam" || a.id === "yilbasi_gece" ? "Katılıyor" : `Katılıyor · ${Math.max(1, Math.ceil(a.kalan / 60))} dakika kaldı`);
 				h += `<div class="etk-s"><div class="ad">${esc(adi(a.id))}<small>${as}${sur ? " · erken çıkarsan ücret geri verilmez" : ""}</small></div>
 					<button data-etkvazgec="1">${sur ? "Çık" : "Vazgeç"}</button></div>`;   // erken çıkış (kullanıcı, 2026-11-17)
 			} else if (d.serbest === "Mesaide") {
@@ -3695,12 +3907,12 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 			const kapali = !!d.serbest;
 			h += `<div class="etk-l">${d.yerler.map((y) => `<div class="etk-s"><div class="ad">${esc(y.ad)}<small>${esc(y.alt)} · Enerji ${isaret(y.enerji) || "0"} · Huzur ${isaret(y.huzur) || "0"} · Sağlık ${isaret(y.saglik || 0) || "0"}</small></div>
 				<span class="fiyat">${y.ucret ? papel(y.ucret) : "Ücretsiz"}</span>
-				<button data-etk="${y.id}|0" ${kapali || !y.yeter ? "disabled" : ""}>Yürü</button><button class="koyu" data-etk="${y.id}|1" ${kapali || !y.taksi ? "disabled" : ""}>Taksi · ${papel(20)}</button></div>`).join("")}</div>`;
+				<button data-etk="${y.id}|0" ${kapali || !y.yeter ? "disabled" : ""}>Yürü</button><button class="koyu" data-etk="${y.id}|1" ${kapali || !y.taksi ? "disabled" : ""}>Taksi · ${papel(d.tk_ucret || 20)}</button></div>`).join("")}</div>`;
 			h += parkurKutu() + ktSonucKutu();
-		return h + `<p class="bilgi">Bir etkinlik 1 oyun saati sürer, ücreti varınca ödenir. Taksi ${papel(20)}; yürümek ücretsiz. Değerler bir etkinlik içindir; Kartopu ve Kardan Adam'da saat başına.</p>`;
-		}],
-		ilan: ["Karakterim", () => S8 ? ilan802() : `<div class="kutu bos"><p class="bilgi">Şu an açık ilan yok. İlanlar gün içinde farklı saatlerde çıkar.</p></div>`],
-		panel: ["Panel", () => S8 ? panel802() : ""],   // üstten iner (kullanıcı, 2026-11-25)
+		return h + `<p class="bilgi">Bir etkinlik 1 oyun saati sürer, ücreti varınca ödenir. Taksi ${papel(d.tk_ucret || 20)}; yürümek ücretsiz. Değerler bir etkinlik içindir; Kartopu ve Kardan Adam'da saat başına.</p>`;
+		})],
+		ilan: ["Karakterim", () => S8 ? sekmeli("ilan", ilan802) : `<div class="kutu bos"><p class="bilgi">Şu an açık ilan yok. İlanlar gün içinde farklı saatlerde çıkar.</p></div>`],
+		panel: ["Panel", () => S8 ? sekmeli("panel", panel802) : ""],   // üstten iner (kullanıcı, 2026-11-25)
 		bina: [() => bina.baslik, () => `${bina.kasa && bina.kasa.toplam != null && window.miniakentEkonomi ? `<div class="kutu"><span class="etiket">Belediye kasası</span><h3>${papel(bina.kasa.toplam)}</h3>
 			<div class="satir"><span>Son ay vergi</span><b>${papel(bina.kasa.vergi)}</b></div><div class="satir"><span>Son ay kira</span><b>${papel(bina.kasa.kira)}</b></div></div>` : ""}${bina.alt ? `<p class="bilgi">${esc(bina.alt)}</p>` : ""}${bina.is ? binaGrup("is") : ""}${bina.ev ? binaGrup("ev") : ""}`],
 		// başka sakinin kartı: para ve göstergeler, Evini/İş yerini göster; kostüm yalnız etkinlik süresince (kullanıcı, 2026-11-05)
@@ -4269,7 +4481,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		let sayi = ol.filter((o) => o.r && gor.indexOf(o.id) < 0).length;
 		if (!ol.some((o) => !o.r) && g.gun !== gn) {
 			const pb = panelBilgi(), bugun = ol.filter((o) => M8.gunNo(o.b) === gn).length;
-			if (pb && bugun < M8.OLAY_GUNLUK) sayi += M8.olaylar(pb.alan, ol.map((o) => o.s), pb.K).length;
+			if (pb && pb.benim && bugun < M8.OLAY_GUNLUK) sayi += 2;
 		}
 		return sayi;
 	}
@@ -4291,7 +4503,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 			if (secilen && secilen.handle === b.dataset.takip) ac("sakin");
 			else { kartIste = true; if (window.minikentSearch) window.minikentSearch(b.dataset.takip); else if (window.miniakentTakip) window.miniakentTakip(b.dataset.takip); }
 		});
-		if ($("mkb-panel-ac")) $("mkb-panel-ac").addEventListener("click", () => { if (sayfaAd === "panel") kapat(); else { ac("panel"); panelGoruldu(); } });
+		if ($("mkb-panel-ac")) $("mkb-panel-ac").addEventListener("click", () => { if (sayfaAd === "panel") kapat(); else { const rz = window.miniakentVarlikRozet || {}; sekSec.panel = rz.is || rz.ozel ? "yokken" : "is"; ac("panel"); panelGoruldu(); } });
 		$("mkb-sohbet-yuv").addEventListener("click", () => sohbetAc(true));
 		$("mkb-a-cizgi3").hidden = false;
 		$("mkb-a-ses").hidden = false;
@@ -4326,6 +4538,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 	});
 	$("mkb-birak").addEventListener("click", () => window.miniakentBirak && window.miniakentBirak());
 
+	$("mkb-icerik").addEventListener("input", (e) => { if (e.target.dataset.vrlg) vrlGiris[e.target.dataset.vrlg] = e.target.value; });
 	$("mkb-icerik").addEventListener("click", (e) => {
 		const b = e.target.closest("button");
 		if (!b) return;
@@ -4382,13 +4595,20 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		}
 		else if (d.al || d.basvur) onay(d.al ? "al" : "basvur", d.al || d.basvur);
 		// Test802 (2026-11-20): başvuru, kurs
+		else if (d.vsek) { const [a, x] = d.vsek.split("|"); sekSec[a] = x; ciz(); $("mkb-icerik").scrollTop = 0; }
+		else if (d.vrl) {
+			if (d.vrl.startsWith("sekme|")) { sekSec.panel = d.vrl.slice(6); ciz(); return; }
+			const yap = () => window.miniakentVarlikYap(d.vrl, JSON.stringify(vrlGiris));
+			if (d.vona) onay802(d.vad || b.textContent, d.vona, b.textContent, false, yap);
+			else yap();
+		}
 		else if (d.kurslar) { kurslarAcik = !kurslarAcik; ciz(); }
 		else if (d.ilanhepsi) { ilanHepsi = !ilanHepsi; ciz(); }
 		else if ((d.ib || d.ih || d.issec) && m8()) {
 			const M8 = window.M802, [gn, key] = (d.ib || d.ih || d.issec).split("|"), n = +gn, il = M8.ilanBul(n, key);
 			if (d.issec) window.m802IsSec(n, il).then(ciz);
-			else if (d.ib) onay802(M8.ilanAd(il), papel(M8.ilBedel(il)) + " ödenecek. İlan bitince kura çekilir; başvuru bedeli geri verilmez.", "Başvur", false, () => window.m802IlanBasvur(n, key));
-			else onay802(il.m, papel(M8.ilanAylik(il.m)) + " ödenecek ve iş hemen senin olacak.", "Hemen Al", false, () => window.m802HemenAl(n, il));
+			else if (d.ib) onay802(M8.ilanAd(il), M8.bedelsiz(m8().is[m8().K], miniakentSimdi()) ? "Bu başvuru ücretsiz. İlan bitince kura çekilir." : papel(M8.ilBedel(il)) + " ödenecek. İlan bitince kura çekilir; başvuru bedeli geri verilmez.", "Başvur", false, () => window.m802IlanBasvur(n, key));
+			else onay802(il.m, papel(M8.ilanAylik(il, miniakentSimdi())) + " ödenecek ve iş hemen senin olacak.", "Hemen Al", false, () => window.m802HemenAl(n, il));
 		}
 		else if (d.b802 !== undefined && m8()) {
 			const M8 = window.M802, m = M8.ilanlar(M8.gunNo(miniakentSimdi()))[+d.b802], para = bilgi && bilgi.ekonomi ? bilgi.ekonomi.bakiye : 0;
@@ -4396,7 +4616,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 				"Başvur", para < M8.BEDEL, () => window.m802Basvur(+d.b802));
 		}
 		else if (d.k802 && m8()) {
-			const M8 = window.M802, kr = M8.KURS.find((x) => x[0] === d.k802), [tad, ucret, gun] = M8.TUR[kr[2]];
+			const M8 = window.M802, kr = M8.KURS.find((x) => x[0] === d.k802), [tad, , gun] = M8.TUR[kr[2]], ucret = M8.kursUcret(kr[2], window.miniakentSimdi ? window.miniakentSimdi() : Date.now());
 			const para = bilgi && bilgi.ekonomi ? bilgi.ekonomi.bakiye : 0;
 			onay802(kr[1], `${tad}: ${papel(ucret)} şimdi ödenir, ${gun} gün sürer. Her gün oyuna ilk girişin 1 gün sayılır. İptal edersen yarısı geri verilir.`,
 				"Başla", para < ucret, () => window.m802KursBasla(d.k802));
@@ -4409,7 +4629,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		// Panel (2026-11-21): görev başlat, Şefliğe aday ol
 		else if (d.p802 && m8()) {
 			const [s, c] = d.p802.split("|"), pb = panelBilgi(), g = pb.M8.olayBul(s), du = dur();
-			if (g) onay802(g[2], `${g[5 + +c]}. ${olayAlt(pb.M8, +c, du || {}, pb.uz)}. Sonuç ${pb.M8.dakikaYaz(g[4])} sonra Panel'e gelir.`,
+			if (g) onay802(g[2], `${g[5 + +c]}. ${pb.M8.olayAlt(s, +c, (du && du.enerji) || 0, (du && du.huzur) || 0, pb.uz)}. Sonuç ${pb.M8.dakikaYaz(g[4])} sonra Panel'e gelir.`,
 				"Başla", !du || !window.miniakentPanelEnerji, () => window.m802PanelBasla(s, +c, du ? du.enerji : 0, du ? du.huzur : 0, pb.uz));
 		}
 	});
@@ -4775,7 +4995,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 			if (sayfaAd === "etkinlik" && $("mkb-onay").hidden) ciz();
 		}
 		if (S8) {   // Panel rozeti
-			const sy = panelSayi(), r = $("mkb-panel-sayi");
+			const rz = vrlVar() ? window.miniakentVarlikRozet || {} : {}, sy = panelSayi() + (rz.is || 0) + (rz.ozel || 0), r = $("mkb-panel-sayi");
 			if (r) { r.hidden = !sy; r.textContent = sy ? String(sy) : ""; }
 		}
 		for (const el of document.querySelectorAll("[data-p802bit]")) {   // Panel görevinin geri sayımı
@@ -4787,15 +5007,16 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 			if (favoriAcik) favoriCiz();   // favori listesi hesaptan gelir (kullanıcı, 2026-11-25)
 			bilgi = window.miniakentKarakterBilgi || null;
 			jetskiSor();
-			if (sayfaAd && $("mkb-onay").hidden && sayfaAd !== "gorunus") ciz();
-		}
+			if (sayfaAd && $("mkb-onay").hidden && sayfaAd !== "gorunus" && !yaziyor()) ciz();
+		} else if (window.miniakentVarlikSurum !== vrlSurum && ["panel", "ilan", "finans", "etkinlik"].includes(sayfaAd) && $("mkb-onay").hidden && !yaziyor()) ciz();
+		vrlSurum = window.miniakentVarlikSurum;
 	}, 500);
 	window.addEventListener("resize", arayuz);
 }());
 		</script>
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"mainPack":"test803/index-803-v202612292216.pck","fileSizes":{"test803/index-803-v202612292216.pck":11887172,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","mainPack":"test803/index-803-v202612310420.pck","experimentalVK":false,"fileSizes":{"test803/index-803-v202612310420.pck":16481608,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
