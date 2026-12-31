@@ -870,15 +870,18 @@ try {
 		const t802Ac = () => {
 			const M8 = window.M802, K = anahtar(karakter), P = V8;
 			// Panel (2026-11-21): panel/<k>/<id> {s görev, c yol, b başlangıç, bit bitiş (ms), e enerji, u uzmanlık %, r sonuç
-			// {ok, bg, p}}
-			const v = { is: {}, uzm: {}, basvuru: {}, gider: {}, kurs: null, yet: {}, panel: {}, favori: {} }, gelen = new Set();
-			const YUK = 8;   // dinlenen kayıt sayısı
+			// {ok, bg, p}} · sef/<iş yeri> {k, b, n} (tek koltuk) · sef_aday/g<gün>/<iş yeri>/<k> {bg, t}
+			const v = { is: {}, uzm: {}, basvuru: {}, gider: {}, kurs: null, yet: {}, panel: {}, sef: {}, sefAday: {}, favori: {} }, gelen = new Set();
+			const YUK = 10;   // dinlenen kayıt sayısı
 			const yay = () => {
 				const oyun = { is: {}, uzm: {}, gider: M8.giderler(v.basvuru, v.gider, M8.gunNo(miniakentSimdi())) };
 				for (const [k, r] of Object.entries(v.is)) {
-					const m = M8.isBilgi(r);
+					const m = r && M8.M[r.m];
 					if (m) oyun.is[k] = { b: r.b / 1000, u: M8.UCRET[m[0]], a: m[1] };
-					if (m && r.e) oyun.is[k].o = Object.values(r.e).map((x) => [x.b / 1000, M8.isBilgi(x)]).filter((x) => x[1]).map(([b, i]) => [b, M8.UCRET[i[0]], i[1]]).sort((a, b) => a[0] - b[0]);   // önceki işler
+				}
+				for (const s of Object.values(v.sef || {})) {   // Şef: koltuğa oturduğu andan bir üst maaş grubunun ücreti
+					const r = s && oyun.is[s.k], m = r && M8.M[v.is[s.k].m];
+					if (m && +s.b >= v.is[s.k].b) Object.assign(r, { sb: s.b / 1000, su: M8.sefUcret(m[0]) });
 				}
 				for (const [k, r] of Object.entries(v.uzm)) {
 					oyun.uzm[k] = {};
@@ -897,20 +900,15 @@ try {
 					// 1) biten günün kurası: kazanılan başlangıç ilanı → kadro (ilanın kapandığı andan)
 					if (!v.is[K]) for (const [gn, gunB] of Object.entries(v.basvuru)) {
 						const g = +gn.slice(1);
-						if (!(g >= M8.ILK) || g >= n || g >= M8.ILAN2) continue;
+						if (!(g >= M8.ILK) || g >= n) continue;
 						const s = M8.kura(g, gunB), b = s.kisi[K];
 						if (b && s.ilan[b.i].kazanan.has(K)) {
 							await set(ref(db, P + "is/" + K), { m: M8.ilanlar(g)[b.i], b: M8.AY0 + (g + 1) * M8.GUN, n: g });
 							break;
 						}
 					}
-					// 1b) kariyer ilanı: kazanılan iş kapanış anından başlar; kilit süresindeki öteki kazançlar seçime kalır (ilan2Ciz)
-					const donus = M8.gorevBitti(v.is[K], now);
-					if (donus) await set(ref(db, P + "is/" + K), donus);
-					const suAn = donus || v.is[K], kaz = M8.ilanKazanilan(K, v.basvuru, now).find((x) => !suAn || x.il.s >= suAn.b + (suAn.d ? 0 : M8.KILIT));
-					if (kaz) await set(ref(db, P + "is/" + K), M8.isYaz(suAn, kaz.n, kaz.il, kaz.il.s));
 					// 2) kariyer alanı uzmanlığı: kadroluyken gerçek günün ilk girişi
-					const ki = v.is[K], km = M8.isBilgi(ki);
+					const ki = v.is[K], km = ki && M8.M[ki.m];
 					if (km && ki.b <= now && !((v.uzm[K] || {})["a" + km[1]] || {})[bugun])
 						await set(ref(db, P + "uzm/" + K + "/a" + km[1] + "/" + bugun), true);
 					// 3) kurs: günün ilk girişi 1 kurs günü; süre dolunca yeterlilik kalıcı, kurs biter
@@ -923,14 +921,22 @@ try {
 					// 4) Panel: süresi dolan görevin sonucu (bir kez yazılır; kural: bitiş anından sonra)
 					for (const [id, o] of Object.entries(v.panel || {}))
 						if (o && !o.r && +o.bit <= now - 2000) {
-							const h = M8.olaySonuc(id, o);
+							const h = M8.panelHesap(o);
 							await set(ref(db, P + "panel/" + K + "/" + id + "/r"), { ok: h.ok, bg: h.bg, p: h.p });
 						}
+					// 5) Şef: biten günün adaylığında koltuk boşsa ve en yüksek beğeni bendeyse koltuğa otur
+					if (v.is[K]) for (const [gn, yerler] of Object.entries(v.sefAday || {})) {
+						const g = +gn.slice(1);
+						if (!(g < n)) continue;
+						for (const [yer, adaylar] of Object.entries(yerler || {}))
+							if ((adaylar || {})[K] && !v.sef[yer] && M8.sefKazanan(adaylar) === K)
+								await set(ref(db, P + "sef/" + yer), { k: K, b: M8.AY0 + (g + 1) * M8.GUN, n: g });
+					}
 				} catch (e) { console.warn("802", e); }
 				isleniyor = false;
 			};
 			for (const [yol, ad] of [["is", "is"], ["uzm", "uzm"], ["basvuru", "basvuru"], ["gider", "gider"], ["kurs/" + K, "kurs"], ["yet/" + K, "yet"],
-				["panel/" + K, "panel"]])
+				["panel/" + K, "panel"], ["sef", "sef"], ["sef_aday", "sefAday"]])
 				onValue(ref(db, P + yol), (s) => { v[ad] = s.val() || (ad === "kurs" ? null : {}); gelen.add(ad); yay(); isle(); }, (e) => console.warn("802 " + ad, e));
 			// Kişisel veriler kullanıcının kendi klasöründe (kullanıcı, 2026-11-25): kullanici/<karakter>/…
 			onValue(ref(db, "kullanici/" + K + "/favori"), (s) => { v.favori = s.val() || {}; gelen.add("favori"); yay(); isle(); },
@@ -940,23 +946,20 @@ try {
 				if (Object.values(v.panel || {}).some((o) => o && !o.r && +o.bit <= miniakentSimdi() - 2000)) isle();
 			}, 5000);
 			// Panel görevi: e = başlarken enerji (sayfada −50..+50), u = alan uzmanlığı (%); enerji oyunda düşülür (durum.gd)
-			window.m802PanelBasla = (s, c, e, hz, u) => {
-				const y = M8.RISK[c], g = M8.olayBul(s);
-				if (!y || !g) return Promise.resolve();
+			window.m802PanelBasla = (s, c, e, u) => {
+				const y = M8.YOL[c];
+				if (!y || !M8.gorevBul(s)) return Promise.resolve();
 				const id = push(ref(db, P + "panel/" + K)).key;
-				return set(ref(db, P + "panel/" + K + "/" + id), { s: s, c: c, b: serverTimestamp(), bit: miniakentSimdi() + g[4] * 60000, h: Math.max(-50, Math.min(50, Math.round(hz || 0))),
+				return set(ref(db, P + "panel/" + K + "/" + id), { s: s, c: c, b: serverTimestamp(), bit: miniakentSimdi() + y[1] * 60000,
 					e: Math.max(-50, Math.min(50, Math.round(e || 0))), u: Math.max(0, Math.min(15, +u || 0)) })
 					.then(() => { if (window.miniakentPanelEnerji) window.miniakentPanelEnerji(y[2]); })
 					.catch((x) => console.warn("panel", x));
 			};
+			window.m802SefAday = (yer, bg) => set(ref(db, P + "sef_aday/g" + M8.gunNo(miniakentSimdi()) + "/" + yer + "/" + K),
+				{ bg: bg, t: serverTimestamp() }).catch((x) => console.warn("sef", x));
 			// Favoriler hesaba bağlı (kullanıcı, 2026-11-25): kullanici/<karakter>/favori/<ad> = true
 			window.m802FavoriYaz = (h, ekle) => set(ref(db, "kullanici/" + K + "/favori/" + anahtar(h)), ekle ? true : null).catch((x) => console.warn("favori", x));
 			window.m802Basvur = (i) => set(ref(db, P + "basvuru/g" + M8.gunNo(miniakentSimdi()) + "/i" + i + "/" + K), serverTimestamp());
-			window.m802IlanBasvur = (n, key) => set(ref(db, P + "basvuru/g" + n + "/" + key + "/" + K), serverTimestamp());
-			window.m802HemenAl = (n, il) => update(ref(db), { [P + "basvuru/g" + n + "/i" + il.i + "/!al"]: { k: K, t: serverTimestamp() },
-				[P + "gider/" + K + "/h" + n + "_" + il.i]: { n: M8.ilanAylik(il.m), ne: "hemen al", t: serverTimestamp() },
-				[P + "is/" + K]: M8.isYaz(v.is[K], n, il, miniakentSimdi() - 3000) });
-			window.m802IsSec = (n, il) => set(ref(db, P + "is/" + K), M8.isYaz(v.is[K], n, il, miniakentSimdi() - 3000));
 			window.m802KursBasla = (id) => {
 				const kr = M8.KURS.find((x) => x[0] === id);
 				if (!kr || v.kurs) return Promise.resolve();
@@ -1700,7 +1703,7 @@ body.gece #kontrol { --zemin: #22304f; --alan: #2c3b5e; --yazi: #fbe9cb; --soluk
 // - Bütün kadrolar boş başlar; herkes temel ücretle "Geçici" (26. karar). Başlangıç ilanını kazanan "Kadrolu".
 // - Başlangıç ilanları: her gerçek gün (12:00 TR'de döner, ekonomi.gd ay dönümüyle aynı) 12 ilan = maaş grubu 1/2/3'ün
 //   başlangıç havuzundan 4'er meslek; havuz bitmeden aynı meslek yeniden çıkmaz, her turda sıra değişir. İlan başına
-//   20 kadro, başvuru 250 papel; uygun başvuran ≤ 20 ise hepsi, fazlaysa eşit kura; başvuru bedeli iade edilmez (IADESIZ gününden itibaren).
+//   20 kadro, başvuru 250 papel; uygun başvuran ≤ 20 ise hepsi, fazlaysa eşit kura; kazanamayana bedel geri verilir.
 //   Gün bitince her cihaz aynı kurayı hesaplar (başvuranlar adlarına göre sıralanır, karıştırma o gün ve ilana bağlı).
 //   Bir oyuncunun bir günde yalnız ilk başvurusu geçerli; başvuru yalnız geçicilere açık (ilk gerçek işe geçiş).
 // - Kariyer alanı uzmanlığı: kadroluyken gerçek günün ilk girişi mesleğin alanına +%0,1, tavan %15; Başlangıç %0–0,9 ·
@@ -1710,92 +1713,11 @@ body.gece #kontrol { --zemin: #22304f; --alan: #2c3b5e; --yazi: #fbe9cb; --soluk
 if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyken hiç kurulmaz (kullanıcı, 2026-11-26)
 	const ALAN = ["Temizlik ve tesis hizmetleri", "Yiyecek ve içecek", "Konaklama ve turizm", "Perakende ve satış", "Ulaşım, lojistik ve depo", "Üretim ve fabrika", "İnşaat ve yapı", "Tarım, balıkçılık ve hayvanlar", "Güvenlik ve kamu düzeni", "Sağlık", "Hukuk ve adalet", "Finans, bankacılık ve sigorta", "Büro, yönetim ve insan kaynakları", "Eğitim", "Spor ve fitness", "Sanat, müzik ve sahne", "Medya, yayıncılık ve dil", "Tasarım, reklam ve pazarlama", "Bilişim ve yazılım", "Mühendislik, enerji ve Ar-Ge", "Güzellik, bakım ve moda"];
 	// ad: [maaş grubu, kariyer alanı no, başlangıç ilanı (0 değil · 1 uygun · 2 ehliyet şartıyla), minimum uzmanlık (0–3; −1 açık), ek yeterlilik]
-	const M = {"Oyuncu":[8,15,0,1,"Yok"],"Dansçı":[8,15,0,1,"Yok"],"Temizlik Görevlisi":[1,0,1,0,"Yok"],"Temizlikçi":[1,0,1,0,"Yok"],"Hizmetli":[1,0,1,0,"Yok"],"Sokak Temizlik Görevlisi":[1,0,0,0,"Yok"],"Çöp Toplama Görevlisi":[1,0,0,0,"Yok"],"Bulaşıkçı":[1,1,1,0,"Yok"],"Komi":[1,1,1,0,"Yok"],"Çaycı":[1,1,1,0,"Yok"],"Kantinci":[1,1,0,0,"Özel kadro"],"Vagon Temizlik Görevlisi":[1,0,1,0,"Yok"],"Çamaşırhane Görevlisi":[1,0,1,0,"Yok"],"Şezlong Görevlisi":[1,2,1,0,"Yok"],"Otopark Görevlisi":[1,4,1,0,"Yok"],"Paketleme Görevlisi":[1,5,1,0,"Yok"],"İnşaat Çırağı":[1,6,1,0,"Yok"],"Stajyer Avukat":[1,10,0,0,"Eğitim"],"Stajyer Hemşire":[1,9,0,0,"Birden fazla şart"],"Grafiti Ustası Yardımcısı":[1,15,1,0,"Yok"],"Sokak Müzisyeni":[1,15,0,0,"Yok"],"Sokak Şarkıcısı":[1,15,0,0,"Yok"],"Sokak Dansçısı":[1,15,0,0,"Yok"],"Profesyonel Boğulan":[1,14,0,0,"Yok"],"Bellboy":[2,2,1,0,"Yok"],"Valeci":[2,2,2,0,"Ehliyet"],"Bagaj Görevlisi":[2,4,1,0,"Yok"],"Peron Görevlisi":[2,4,1,0,"Yok"],"Kat Görevlisi":[2,2,1,0,"Yok"],"Reyon Görevlisi":[2,3,1,0,"Yok"],"Kasiyer":[2,3,1,0,"Yok"],"Garson":[2,1,1,0,"Yok"],"Barista":[2,1,1,0,"Yok"],"Büfeci":[2,1,1,0,"Yok"],"Kokoreççi":[2,1,0,0,"Yok"],"Balık satıcısı":[2,3,1,0,"Yok"],"Çiçekçi":[2,3,0,0,"Yok"],"Danışma Görevlisi":[2,12,1,0,"Yok"],"Havuz Görevlisi":[2,2,1,0,"Yok"],"Spa Görevlisi":[2,20,1,0,"Yok"],"Sıpa Görevlisi":[2,7,0,0,"Yok"],"Kurye":[2,4,2,0,"Ehliyet"],"Postacı":[2,4,1,0,"Yok"],"Bekçi":[2,8,1,0,"Yok"],"Park Bekçisi":[2,8,1,0,"Yok"],"Gece Koruyucusu":[2,8,1,0,"Yok"],"Makas Görevlisi":[2,4,1,0,"Yok"],"İnşaat İşçisi":[2,6,1,0,"Yok"],"Spor Salonu Resepsiyonisti":[2,14,1,0,"Yok"],"Animatör":[2,15,1,0,"Yok"],"Manav":[2,3,1,0,"Yok"],"Üretim İşçisi":[3,5,1,0,"Yok"],"Depo Görevlisi":[3,4,1,0,"Yok"],"Soğuk Depo Görevlisi":[3,4,1,0,"Yok"],"Liman İşçisi":[3,4,1,0,"Yok"],"Ton Balığı İşçisi":[3,5,1,0,"Yok"],"Palamar Görevlisi":[3,4,1,0,"Yok"],"Liman Görevlisi":[3,4,0,0,"Yok"],"Güvenlik Görevlisi":[3,8,0,0,"Sertifika"],"Banka Gişe Görevlisi":[3,11,1,0,"Yok"],"Bilet Gişe Görevlisi":[3,4,1,0,"Yok"],"Çağrı Merkezi Görevlisi":[3,12,1,0,"Yok"],"Bahçıvan":[3,7,1,0,"Yok"],"Çiftçi":[3,7,0,0,"Yok"],"Balıkçı":[3,7,0,0,"Yok"],"Ormancı":[3,7,0,0,"Eğitim"],"Kasap":[3,1,0,0,"Mesleki eğitim"],"Pastacı":[3,1,0,0,"Mesleki eğitim"],"Barmen":[3,1,1,0,"Yok"],"Resepsiyonist":[3,2,1,0,"Yok"],"Rezervasyon Görevlisi":[3,2,1,0,"Yok"],"Betoncu":[3,6,1,0,"Yok"],"Kalıpçı":[3,6,1,0,"Yok"],"Puantör":[3,6,1,0,"Yok"],"İnşaat Ustası":[4,6,0,1,"Yok"],"Duvar Ustası":[4,6,0,1,"Yok"],"Tesisat Ustası":[4,6,0,1,"Yok"],"Mekanik Tesisat Ustası":[4,6,0,1,"Mesleki sertifika"],"Elektrik Ustası":[4,6,0,1,"Mesleki sertifika"],"Hat Bakım Ustası":[4,4,0,1,"Yok"],"Demirci":[4,6,0,1,"Yok"],"Kaynakçı":[4,5,0,1,"Mesleki sertifika"],"Terzi":[4,20,0,1,"Yok"],"Terzi ve Eğitmen":[4,20,0,2,"Yok"],"Kuaför":[4,20,0,0,"Mesleki eğitim"],"Makyöz":[4,20,0,0,"Mesleki eğitim"],"Masör":[4,20,0,0,"Mesleki eğitim"],"Bisiklet Tamircisi":[4,4,0,1,"Yok"],"Kamyon Şoförü":[4,4,0,0,"Ehliyet"],"Tır Şoförü":[4,4,0,0,"Birden fazla şart"],"Balık Kamyonu Şoförü":[4,4,0,0,"Ehliyet"],"Ambulans Şoförü":[4,4,0,0,"Ehliyet + ilk yardım/ambulans kullanma sertifikası"],"Kondüktör":[4,4,0,1,"Yok"],"Aşçı":[4,1,0,1,"Yok"],"Teknik Servis Görevlisi":[4,0,0,1,"Yok"],"Grafiti Ustası":[4,15,0,1,"Yok"],"Protez Tırnak Uzmanı":[4,20,0,1,"Yok"],"Güzellik Uzmanı":[4,20,0,0,"Mesleki eğitim"],"İstasyon Görevlisi":[4,4,0,1,"Yok"],"Hareket Memuru":[4,4,0,1,"Yok"],"Forklift Operatörü":[5,4,0,1,"Sertifika"],"Makine Operatörü":[5,5,0,1,"Mesleki sertifika"],"Vinç Operatörü":[5,6,0,1,"Sertifika"],"Rıhtım Vinci Operatörü":[5,4,0,1,"Sertifika"],"Ekskavatör Operatörü":[5,6,0,1,"Sertifika"],"Makinist":[5,4,0,2,"Birden fazla şart"],"Asansör Teknisyeni":[5,0,0,0,"Teknik eğitim"],"Bakım Teknisyeni":[5,5,0,0,"Teknik eğitim"],"Ses Teknisyeni":[5,16,0,0,"Yok"],"Laboratuvar Teknisyeni":[5,19,0,0,"Eğitim"],"Gıda Teknisyeni":[5,5,0,0,"Teknik eğitim"],"Kalite Kontrol Teknisyeni":[5,5,0,0,"Teknik eğitim"],"Diş Teknisyeni":[5,9,0,0,"Eğitim"],"Laborant":[5,9,0,0,"Birden fazla şart"],"Cankurtaran":[5,8,0,0,"Sertifika"],"Su Sporları Eğitmeni":[5,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Sörf Eğitmeni":[5,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Sörfçü":[5,14,0,1,"Yok"],"Tur Rehberi":[5,2,0,0,"Sertifika"],"Turizm Rehberi":[5,2,0,0,"Sertifika"],"Stüdyo Asistanı":[5,16,0,0,"Yok"],"Arşiv Görevlisi":[5,12,0,0,"Yok"],"Sekreter":[6,12,0,1,"Yok"],"Büro Memuru":[6,12,0,1,"Yok"],"Postane Memuru":[6,4,0,1,"Yok"],"Veznedar":[6,11,0,1,"Yok"],"Tıbbi Sekreter":[6,12,0,0,"Mesleki eğitim"],"Zabıt Kâtibi":[6,10,0,0,"Yok"],"Mübaşir":[6,10,0,0,"Yok"],"İcra Memuru":[6,10,0,0,"Yok"],"Yönetici Asistanı":[6,12,0,1,"Yok"],"Klinik Asistanı":[6,9,0,0,"Mesleki eğitim"],"Müşteri Temsilcisi":[6,3,0,1,"Yok"],"Müşteri Hizmetleri Uzmanı":[6,3,0,1,"Yok"],"Rezervasyon Uzmanı":[6,2,0,1,"Yok"],"Seyahat Danışmanı":[6,2,0,1,"Yok"],"Satış Uzmanı":[6,3,0,1,"Yok"],"Konsiyerj":[6,2,0,2,"Yok"],"Reklam ve Pazarlama Personeli":[6,17,0,0,"Yok"],"Banka Memuru":[6,11,0,1,"Yok"],"Gümrük Memuru":[6,4,0,1,"Yok"],"Stilist":[6,20,0,2,"Yok"],"Polis":[7,8,0,0,"Birden fazla şart"],"Trafik Polisi":[7,8,0,0,"Birden fazla şart"],"Zabıta":[7,8,0,0,"Yok"],"Paramedik":[7,9,0,0,"Birden fazla şart"],"Acil Tıp Teknisyeni":[7,9,0,0,"Birden fazla şart"],"Anestezi Teknikeri":[7,9,0,0,"Birden fazla şart"],"Hemşire Yardımcısı":[7,9,0,0,"Mesleki eğitim"],"Vardiya Amiri":[7,5,0,2,"Yok"],"Yoga Eğitmeni":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Pilates Eğitmeni":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Fitness Eğitmeni":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Spor Hocası":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Dans Eğitmeni":[9,15,0,2,"Yok"],"Bale Eğitmeni":[9,15,0,2,"Yok"],"Bilişim Eğitmeni":[8,13,0,0,"Yok"],"Taekwondocu":[8,14,0,2,"Yok"],"Voleybol Oyuncusu":[8,14,0,2,"Yok"],"At Antrenörü":[8,7,0,1,"Yok"],"Kameraman":[8,16,0,1,"Yok"],"Fotoğrafçı":[8,16,0,1,"Yok"],"Ürün Fotoğrafçısı":[8,17,0,1,"Yok"],"Rötuş Uzmanı":[8,17,0,1,"Yok"],"Ressam":[8,15,0,1,"Yok"],"Resim Sanatçısı":[8,15,0,1,"Yok"],"Seramik Sanatçısı":[8,15,0,1,"Yok"],"Heykeltıraş":[8,15,0,1,"Yok"],"DJ":[8,15,0,1,"Yok"],"Müzisyen":[8,15,0,1,"Yok"],"Gitarist":[8,15,0,1,"Yok"],"Solist":[8,15,0,1,"Yok"],"Şarkıcı":[8,15,0,1,"Yok"],"Rock Müzik Sanatçısı":[8,15,0,1,"Yok"],"Doğaçlama Tiyatrocu":[8,15,0,1,"Yok"],"Oryantal Dans Hocası":[9,15,0,2,"Yok"],"Muhasebeci":[9,11,0,0,"Mesleki eğitim"],"Satın Alma Sorumlusu":[9,12,0,2,"Yok"],"Emlak Danışmanı":[9,3,0,0,"Mesleki sertifika"],"Sigorta Uzmanı":[9,11,0,0,"Mesleki eğitim"],"Hasar Uzmanı":[9,11,0,1,"Mesleki sertifika"],"Kredi Uzmanı":[9,11,0,1,"Yok"],"İK Uzmanı":[9,12,0,2,"Yok"],"İnsan Kaynakları Uzmanı":[9,12,0,2,"Yok"],"İşe Alım Uzmanı":[9,12,0,2,"Yok"],"İdari İşler Uzmanı":[9,12,0,2,"Yok"],"Lojistik Uzmanı":[9,4,0,2,"Yok"],"Lojistik Operasyon Uzmanı":[9,4,0,2,"Yok"],"Lojistik Planlama Uzmanı":[9,4,0,2,"Yok"],"Konteyner Planlama Uzmanı":[9,4,0,2,"Yok"],"Teknik Destek Uzmanı":[9,18,0,0,"Yok"],"Bilgi İşlem Uzmanı":[9,18,0,0,"Yok"],"IT Uzmanı":[9,18,0,0,"Yok"],"Sosyal Medya Uzmanı":[9,17,0,1,"Yok"],"E-Ticaret Uzmanı":[9,3,0,2,"Yok"],"Organizasyon Uzmanı":[9,17,0,1,"Yok"],"Etkinlik Koordinatörü":[9,17,0,2,"Yok"],"Mühendislik Proje Uzmanı":[9,19,0,1,"Yok"],"Kalite Kontrol Uzmanı":[9,5,0,2,"Yok"],"Değerleme Uzmanı":[9,11,0,1,"Mesleki sertifika"],"Halkla İlişkiler Uzmanı":[9,17,0,1,"Yok"],"Pazarlama Uzmanı":[9,17,0,1,"Yok"],"Reklamcı":[9,17,0,1,"Yok"],"İçerik Yazarı":[9,16,0,1,"Yok"],"Metin Yazarı":[9,17,0,1,"Yok"],"Redaktör":[9,16,0,1,"Yok"],"Çevirmen":[9,16,0,1,"Yok"],"Tercüman":[9,16,0,0,"Mesleki sertifika"],"Reklam Pazarlama Sorumlusu":[9,17,0,2,"Yok"],"Öğretmen":[10,13,0,0,"Eğitim"],"Rehber Öğretmen":[10,13,0,0,"Eğitim"],"İngilizce Öğretmeni":[10,13,0,0,"Eğitim"],"Almanca Öğretmeni":[10,13,0,0,"Eğitim"],"Edebiyat Öğretmeni":[10,13,0,0,"Eğitim"],"Matematik Öğretmeni":[10,13,0,0,"Eğitim"],"Resim Öğretmeni":[10,13,0,0,"Eğitim"],"Müzik Öğretmeni":[10,13,0,0,"Eğitim"],"Beden Eğitimi Öğretmeni":[10,13,0,0,"Eğitim"],"Okul Öncesi Öğretmeni":[10,13,0,0,"Eğitim"],"Anasınıfı Öğretmeni":[10,13,0,0,"Eğitim"],"Gitar Öğretmeni":[10,13,0,0,"Mesleki eğitim"],"Piyano Öğretmeni":[10,13,0,0,"Mesleki eğitim"],"Şan Öğretmeni":[10,13,0,0,"Mesleki eğitim"],"Yazılım Eğitmeni":[10,13,0,1,"Yok"],"Eğitim Danışmanı":[10,13,0,2,"Yok"],"Hemşire":[10,9,0,0,"Eğitim"],"Ebe":[10,9,0,0,"Birden fazla şart"],"Fizyoterapist":[10,9,0,0,"Eğitim"],"Diyetisyen":[10,9,0,0,"Eğitim"],"Çocuk Gelişimi Uzmanı":[10,9,0,0,"Üniversite veya ileri eğitim: çocuk gelişimi eğitimi"],"Koreograf":[10,15,0,3,"Yok"],"Spiker":[10,16,0,2,"Yok"],"Radyo Programcısı":[10,16,0,1,"Yok"],"Muhabir":[10,16,0,1,"Yok"],"Gazeteci":[10,16,0,2,"Yok"],"Editör":[10,16,0,2,"Yok"],"Kurgucu":[10,16,0,1,"Yok"],"Haber Spikeri":[10,16,0,2,"Yok"],"Haber Sunucusu":[10,16,0,2,"Yok"],"Grafik Tasarımcı":[11,17,0,2,"Yok"],"Web Tasarımcı":[11,18,0,1,"Yok"],"3B Sanatçı":[11,17,0,2,"Yok"],"Oyun Tasarımcısı":[11,18,0,1,"Yok"],"Moda Tasarımcısı":[11,20,0,3,"Yok"],"Modacı":[11,20,0,3,"Yok"],"İç Mimar":[11,6,0,0,"Eğitim"],"İş Analisti":[11,12,0,2,"Yok"],"Veri Analisti":[11,18,0,1,"Yok"],"Finans Uzmanı":[11,11,0,2,"Yok"],"Ağ Uzmanı":[11,18,0,1,"Yok"],"Yazılım Test Uzmanı":[11,18,0,1,"Yok"],"Araştırmacı":[11,19,0,2,"Yok"],"Biyolog":[11,19,0,0,"Üniversite veya ileri eğitim: biyoloji eğitimi"],"İş Güvenliği Uzmanı":[11,6,0,2,"Sertifika"],"Başmuhabir":[11,16,0,3,"Yok"],"Liman Koordinatörü":[11,4,0,3,"Yok"],"Banka Koordinatörü":[11,11,0,3,"Yok"],"Kafe Sahibi":[11,1,0,-1,"Yok"],"Yazılımcı":[12,18,0,2,"Yok"],"Oyun Geliştirici":[12,18,0,2,"Yok"],"Mobil Uygulama Geliştirici":[12,18,0,2,"Yok"],"Bilişim Uzmanı":[12,18,0,2,"Yok"],"Endüstri Mühendisi":[12,19,0,0,"Eğitim"],"Üretim Mühendisi":[12,19,0,0,"Eğitim"],"Makine Mühendisi":[12,19,0,0,"Eğitim"],"İnşaat Mühendisi":[12,19,0,0,"Eğitim"],"Elektrik Mühendisi":[12,19,0,0,"Eğitim"],"Elektrik-Elektronik Mühendisi":[12,19,0,0,"Eğitim"],"Harita Mühendisi":[12,19,0,0,"Eğitim"],"Mimar":[12,6,0,0,"Eğitim"],"Kılavuz Kaptan":[12,4,0,3,"Birden fazla şart"],"Komiser Yardımcısı":[12,8,0,2,"Birden fazla şart"],"Veri Bilimci":[13,18,0,3,"Yok"],"Siber Güvenlik Uzmanı":[13,18,0,3,"Yok"],"Finans Analisti":[13,11,0,2,"Yok"],"Yatırım Danışmanı":[13,11,0,2,"Sertifika"],"Borsa Brokeri":[13,11,0,2,"Sertifika"],"Mali Müşavir":[13,11,0,2,"Birden fazla şart"],"Kurumsal Proje Yöneticisi":[13,12,0,3,"Yok"],"Yönetim Danışmanı":[13,12,0,3,"Yok"],"Hukuk Danışmanı":[13,10,0,2,"Eğitim"],"Psikolog":[13,9,0,0,"Eğitim"],"Adli Psikolog":[13,9,0,1,"Üniversite veya ileri eğitim: psikoloji eğitimi + adli psikoloji uzmanlığı"],"Veteriner":[13,7,0,0,"Eğitim"],"Koordinatör Veteriner":[13,7,0,3,"Eğitim"],"Eczacı":[13,9,0,0,"Birden fazla şart"],"Ekonomist":[13,11,0,0,"Eğitim"],"Avukat":[14,10,0,1,"Birden fazla şart"],"Diş Hekimi":[14,9,0,0,"Eğitim"],"Doktor":[15,9,0,0,"Eğitim"],"Çocuk Doktoru":[15,9,0,2,"Birden fazla şart"],"Göz Doktoru":[15,9,0,2,"Birden fazla şart"],"Acil Doktoru":[15,9,0,2,"Birden fazla şart"],"Kadın Doğum Doktoru":[15,9,0,2,"Birden fazla şart"],"Psikiyatrist":[15,9,0,2,"Birden fazla şart"],"Hâkim":[16,10,0,3,"Birden fazla şart"],"Savcı":[16,10,0,3,"Birden fazla şart"],"Cerrah":[17,9,0,2,"Birden fazla şart"],"Beyin Cerrahı":[18,9,0,3,"Birden fazla şart"],"Kalp Cerrahı":[18,9,0,3,"Birden fazla şart"]};
-	const IS_YERI = {
-		"Miniakent Bankası": "Banka Gişe Görevlisi:72|Banka Memuru:57|Kredi Uzmanı:43|Müşteri Temsilcisi:43|Çağrı Merkezi Görevlisi:43|Veznedar:36|Güvenlik Görevlisi:29|Muhasebeci:29|Temizlik Görevlisi:21|Bilgi İşlem Uzmanı:14|Bilişim Uzmanı:14|Borsa Brokeri:14|Pazarlama Uzmanı:14|Aşçı:7|Halkla İlişkiler Uzmanı:7|Reklamcı:7|Satın Alma Sorumlusu:7",
-		"Miniakent Limanı": "Liman İşçisi:32|Depo Görevlisi:16|Forklift Operatörü:11|Tır Şoförü:11|Palamar Görevlisi:9|Gümrük Memuru:8|Rıhtım Vinci Operatörü:8|Konteyner Planlama Uzmanı:4|Kılavuz Kaptan:3|İş Güvenliği Uzmanı:2",
-		"Miniakent Fabrikası 1": "Üretim İşçisi:35|Makine Operatörü:14|Paketleme Görevlisi:14|Depo Görevlisi:9|Bakım Teknisyeni:7|Forklift Operatörü:6|Kaynakçı:6|Kalite Kontrol Uzmanı:4|Üretim Mühendisi:4",
-		"Miniakent Fabrikası 2": "Üretim İşçisi:34|Makine Operatörü:14|Paketleme Görevlisi:14|Depo Görevlisi:9|Bakım Teknisyeni:7|Forklift Operatörü:6|Kaynakçı:6|Üretim Mühendisi:4|Kalite Kontrol Uzmanı:3|Elektrik Mühendisi:2",
-		"Miniakent Sağlık Merkezi": "Hemşire:23|Doktor:18|Tıbbi Sekreter:9|Diş Hekimi:7|Fizyoterapist:7|Diyetisyen:5|Diş Teknisyeni:5|Psikolog:5",
-		"Miniakent Mimarlık Atölyesi": "Mimar:47|İç Mimar:31",
-		"Miniakent Belediyesi": "Sokak Temizlik Görevlisi:35|Çöp Toplama Görevlisi:28|Zabıta:14",
-		"Grand Miniakent Oteli": "Kat Görevlisi:13|Garson:8|Temizlik Görevlisi:5|Animatör:4|Aşçı:4|Bulaşıkçı:4|Güvenlik Görevlisi:4|Komi:4|Resepsiyonist:4|Barmen:2|Bellboy:2|Spa Görevlisi:2|Valeci:2|Çamaşırhane Görevlisi:2|Bahçıvan:1|Elektrik Ustası:1|Havuz Görevlisi:1|Konsiyerj:1|Mekanik Tesisat Ustası:1|Muhasebeci:1|Pastacı:1|Rezervasyon Görevlisi:1|Satın Alma Sorumlusu:1|Masör:1|Reklam ve Pazarlama Personeli:1",
-		"Miniakent Spor Salonu": "Spor Hocası:25|Pilates Eğitmeni:15|Yoga Eğitmeni:15|Spor Salonu Resepsiyonisti:10|Taekwondocu:5|Voleybol Oyuncusu:5",
-		"Miniakent Yapı Mühendislik A.Ş.": "İnşaat İşçisi:12|İnşaat Çırağı:6|Betoncu:5|Duvar Ustası:5|Kalıpçı:5|İnşaat Ustası:5|Demirci:3|Elektrik Ustası:3|Kamyon Şoförü:3|Tesisat Ustası:3|İnşaat Mühendisi:3|Bekçi:2|Ekskavatör Operatörü:2|Elektrik Mühendisi:2|Kaynakçı:2|Muhasebeci:2|Puantör:2|Vinç Operatörü:2|İş Güvenliği Uzmanı:2|Harita Mühendisi:1|Makine Mühendisi:1|Mimar:1|Satın Alma Sorumlusu:1|Temizlik Görevlisi:1|Çaycı:1",
-		"Miniakent Ticaret A.Ş.": "Satış Uzmanı:12|Emlak Danışmanı:7|Müşteri Temsilcisi:7|Çağrı Merkezi Görevlisi:7|Pazarlama Uzmanı:5|Sekreter:5|Sigorta Uzmanı:5|Arşiv Görevlisi:2|Bilgi İşlem Uzmanı:2|Halkla İlişkiler Uzmanı:2|Veri Analisti:2|Çevirmen:2|İnsan Kaynakları Uzmanı:2",
-		"Miniakent Telekom": "Çağrı Merkezi Görevlisi:28|Teknik Destek Uzmanı:23|Ağ Uzmanı:11",
-		"Miniakent Gayrimenkul": "Emlak Danışmanı:51|Değerleme Uzmanı:10",
-		"Miniakent Devlet Hastanesi": "Hemşire:16|Doktor:9|Hemşire Yardımcısı:3|Acil Tıp Teknisyeni:2|Paramedik:2|Cerrah:2|Laborant:2|Tıbbi Sekreter:2|Acil Doktoru:2|Ambulans Şoförü:2|Anestezi Teknikeri:2|Ebe:2|Eczacı:2|Fizyoterapist:2|Stajyer Hemşire:2|Çocuk Doktoru:2|Kadın Doğum Doktoru:1|Biyolog:1|Diyetisyen:1|Diş Hekimi:1|Göz Doktoru:1|Kasiyer:1|Psikiyatrist:1|Psikolog:1|Çocuk Gelişimi Uzmanı:1|Beyin Cerrahı:1|Kalp Cerrahı:1",
-		"Miniakent Mühendislik A.Ş.": "Makine Mühendisi:23|İnşaat Mühendisi:23|Mühendislik Proje Uzmanı:15",
-		"Miniakent Müzik Kursu": "Gitar Öğretmeni:17|Müzik Öğretmeni:17|Piyano Öğretmeni:17|Şan Öğretmeni:11",
-		"Miniakent Enerji A.Ş.": "Elektrik-Elektronik Mühendisi:44|Endüstri Mühendisi:15",
-		"Miniakent Sigorta A.Ş.": "Sigorta Uzmanı:25|Müşteri Temsilcisi:19|Hasar Uzmanı:12",
-		"Miniakent Dershanesi": "Öğretmen:42|Eğitim Danışmanı:7|Rehber Öğretmen:7",
-		"Miniakent Fitness Kulübü": "Fitness Eğitmeni:25|Yoga Eğitmeni:12|Pilates Eğitmeni:12|Spor Salonu Resepsiyonisti:6",
-		"Miniakent Turizm": "Tur Rehberi:24|Seyahat Danışmanı:18|Rezervasyon Uzmanı:12",
-		"Miniakent Dil Okulu": "İngilizce Öğretmeni:30|Almanca Öğretmeni:12|Çevirmen:6",
-		"Miniakent Koleji": "Öğretmen:13|Edebiyat Öğretmeni:5|Hizmetli:5|Matematik Öğretmeni:5|Okul Öncesi Öğretmeni:5|İngilizce Öğretmeni:4|Beden Eğitimi Öğretmeni:2|Güvenlik Görevlisi:2|Müzik Öğretmeni:2|Rehber Öğretmen:2|Resim Öğretmeni:2",
-		"Miniakent Muhasebe": "Muhasebeci:32|Mali Müşavir:5|Finans Uzmanı:5",
-		"Miniakent Medya Yapım": "Kurgucu:17|Kameraman:17|Müzisyen:6",
-		"Miniakent Güzellik Merkezi": "Kuaför:18|Güzellik Uzmanı:13|Makyöz:9",
-		"Miniakent TV": "Kameraman:19|Ses Teknisyeni:13|Spiker:6",
-		"Miniakent Ar-Ge Merkezi": "Araştırmacı:14|Laboratuvar Teknisyeni:14|Veri Bilimci:5|Ormancı:2",
-		"Miniakent Diş Kliniği": "Diş Hekimi:13|Klinik Asistanı:13|Diş Teknisyeni:9",
-		"Miniakent Tasarım Stüdyosu": "Grafik Tasarımcı:10|Reklamcı:7|Sosyal Medya Uzmanı:7|İçerik Yazarı:7|Moda Tasarımcısı:3",
-		"Miniakent Yayınevi": "Editör:11|Redaktör:11|Çevirmen:11",
-		"Miniakent Mali Müşavirlik": "Muhasebeci:26|Mali Müşavir:6",
-		"Merkez İstasyonu": "Makinist:4|Bagaj Görevlisi:3|Bilet Gişe Görevlisi:3|Kondüktör:3|Peron Görevlisi:3|Vagon Temizlik Görevlisi:3|İstasyon Görevlisi:3|Danışma Görevlisi:2|Güvenlik Görevlisi:1|Hareket Memuru:1|Hat Bakım Ustası:1|Kasiyer:1|Makas Görevlisi:1|Muhasebeci:1",
-		"Miniakent E-Ticaret A.Ş.": "Müşteri Hizmetleri Uzmanı:16|E-Ticaret Uzmanı:11|Ürün Fotoğrafçısı:5",
-		"Miniakent Alfa Yazılım A.Ş.": "Yazılımcı:20|Yazılım Test Uzmanı:6|Siber Güvenlik Uzmanı:3",
-		"Miniakent Emniyet Müdürlüğü": "Polis:22|Trafik Polisi:5|Büro Memuru:2",
-		"Miniakent Hukuk Bürosu": "Avukat:20|Hukuk Danışmanı:7",
-		"Miniakent Adliyesi": "Zabıt Kâtibi:7|Mübaşir:5|Güvenlik Görevlisi:4|Hâkim:4|İcra Memuru:4|Savcı:3|Adli Psikolog:1",
-		"Miniakent Oyun Stüdyosu": "Oyun Geliştirici:13|Oyun Tasarımcısı:6|3B Sanatçı:6",
-		"Miniakent Bilişim Akademisi": "Bilişim Eğitmeni:12|Yazılım Eğitmeni:12",
-		"Miniakent Fotoğraf Stüdyosu": "Fotoğrafçı:10|Rötuş Uzmanı:7|Stüdyo Asistanı:7",
-		"Miniakent Reklam Ajansı": "Reklamcı:8|Grafik Tasarımcı:6|Metin Yazarı:4|Sosyal Medya Uzmanı:4|Reklam Pazarlama Sorumlusu:2",
-		"Miniakent Çeviri Bürosu": "Tercüman:18|Redaktör:6",
-		"Miniakent Ton Balığı Fabrikası": "Ton Balığı İşçisi:10|Paketleme Görevlisi:6|Soğuk Depo Görevlisi:3|Forklift Operatörü:2|Kalite Kontrol Teknisyeni:2",
-		"Miniakent Radyo": "Radyo Programcısı:9|DJ:6|Ses Teknisyeni:6",
-		"Miniakent Fabrikası 3": "Üretim İşçisi:8|Makine Operatörü:3|Paketleme Görevlisi:3|Depo Görevlisi:2|Bakım Teknisyeni:2|Forklift Operatörü:1|Kaynakçı:1|Kalite Kontrol Uzmanı:1",
-		"Miniakent Gıda Ürünleri Fabrikası": "Üretim İşçisi:9|Paketleme Görevlisi:6|Depo Görevlisi:2|Forklift Operatörü:2|Gıda Teknisyeni:2",
-		"Miniakent Fabrikası 4": "Üretim İşçisi:8|Makine Operatörü:3|Paketleme Görevlisi:3|Depo Görevlisi:2|Bakım Teknisyeni:2|Forklift Operatörü:1|Kaynakçı:1|Kalite Kontrol Uzmanı:1",
-		"Miniakent Plaza": "Temizlik Görevlisi:5|Güvenlik Görevlisi:4|Asansör Teknisyeni:2|Otopark Görevlisi:2|Resepsiyonist:2|Çaycı:2|Elektrik Ustası:2|Kurye:2|Teknik Servis Görevlisi:2",
-		"Miniakent Gazetesi": "Gazeteci:8|Muhabir:8|Editör:3|Başmuhabir:1",
-		"Miniakent Lojistik A.Ş.": "Lojistik Operasyon Uzmanı:9|Lojistik Planlama Uzmanı:6|Lojistik Uzmanı:6",
-		"Miniakent Beta Yazılım A.Ş.": "Yazılımcı:7|Mobil Uygulama Geliştirici:5|Veri Analisti:4|Yazılım Test Uzmanı:4",
-		"Miniakent Sanat Atölyesi": "Resim Sanatçısı:7|Seramik Sanatçısı:7|Heykeltıraş:4|Grafiti Ustası Yardımcısı:2|Grafiti Ustası:1",
-		"Miniakent Avukatlık Bürosu": "Avukat:9|Hukuk Danışmanı:5|Stajyer Avukat:5",
-		"Miniakent Veteriner Kliniği": "Veteriner:16",
-		"Miniakent Organizasyon": "Organizasyon Uzmanı:14",
-		"Miniakent Gösteri Sanatları Merkezi": "Oyuncu:4|Dansçı:3|Müzisyen:3|Şarkıcı:2",
-		"Miniakent Gama Yazılım A.Ş.": "Web Tasarımcı:5|Yazılımcı:5|Siber Güvenlik Uzmanı:1",
-		"Balıkçılar Kooperatifi": "Balıkçı:12",
-		"Miniakent Postanesi": "Postacı:12|Postane Memuru:2",
-		"Miniakent Veri Analitiği A.Ş.": "Veri Analisti:9|Veri Bilimci:3",
-		"Miniakent Plajı": "Cankurtaran:6|Şezlong Görevlisi:3|Gece Koruyucusu:2",
-		"Miniakent Danışmanlık": "İş Analisti:6|Yönetim Danışmanı:3",
-		"Miniakent Dans Kursu": "Dans Eğitmeni:4|Bale Eğitmeni:3|Koreograf:1|Oryantal Dans Hocası:1",
-		"Miniakent Yatırım Danışmanlığı": "Finans Analisti:5|Yatırım Danışmanı:5",
-		"Miniakent Moda Evi": "Terzi:5|Stilist:2|Moda Tasarımcısı:2",
-		"Miniakent Holding": "Kurumsal Proje Yöneticisi:3|Yönetici Asistanı:3|İdari İşler Uzmanı:3",
-		"Miniakent İnsan Kaynakları": "İşe Alım Uzmanı:4|İnsan Kaynakları Uzmanı:3",
-		"Miniakent Market": "Reyon Görevlisi:2|Depo Görevlisi:1|Kasap:1|Kurye:1|Muhasebeci:1",
-		"Miniakent Kafe": "Bulaşıkçı:1|Garson:1|Kasiyer:1|Pastacı:1",
-		"Miniakent Kamu Kafe": "Barista:2|Bulaşıkçı:1|Garson:1",
-		"Miniakent Su Sporları Merkezi": "Havuz Görevlisi:1|Su Sporları Eğitmeni:1|Sörf Eğitmeni:1|Sörfçü:1",
-		"Batı Banliyö Marketi": "Kasiyer:1|Kurye:1|Reyon Görevlisi:1",
-		"Miniakent Balıkçısı": "Balık satıcısı:1|Kasiyer:1",
-		"Miniakent Parkı": "Bahçıvan:1|Park Bekçisi:1",
-		"Soğuk Hava Deposu": "Kamyon Şoförü:1",
-		"Miniakent İskelesi": "Liman Görevlisi:1",
-		"Miniakent Lokantası": "Aşçı:1",
-		"Miniakent Haber": "Spiker:1",
-	};
+	const M = {"Temizlik Görevlisi":[1,0,1,0,"Yok"],"Temizlikçi":[1,0,1,0,"Yok"],"Hizmetli":[1,0,1,0,"Yok"],"Sokak Temizlik Görevlisi":[1,0,0,0,"Özel kadro"],"Çöp Toplama Görevlisi":[1,0,0,0,"Özel kadro"],"Bulaşıkçı":[1,1,1,0,"Yok"],"Komi":[1,1,1,0,"Yok"],"Çaycı":[1,1,1,0,"Yok"],"Kantinci":[1,1,0,0,"Özel kadro"],"Vagon Temizlik Görevlisi":[1,0,1,0,"Yok"],"Çamaşırhane Görevlisi":[1,0,1,0,"Yok"],"Şezlong Görevlisi":[1,2,1,0,"Yok"],"Otopark Görevlisi":[1,4,1,0,"Yok"],"Paketleme Görevlisi":[1,5,1,0,"Yok"],"İnşaat Çırağı":[1,6,1,0,"Yok"],"Stajyer Avukat":[1,10,0,0,"Eğitim"],"Stajyer Hemşire":[1,9,0,0,"Birden fazla şart"],"Grafiti Ustası Yardımcısı":[1,15,1,0,"Yok"],"Sokak Müzisyeni":[1,15,0,0,"Yok"],"Sokak Şarkıcısı":[1,15,0,0,"Yok"],"Sokak Dansçısı":[1,15,0,0,"Yok"],"Profesyonel Boğulan":[1,14,0,0,"Yok"],"Bellboy":[2,2,1,0,"Yok"],"Valeci":[2,2,2,0,"Ehliyet"],"Bagaj Görevlisi":[2,4,1,0,"Yok"],"Peron Görevlisi":[2,4,1,0,"Yok"],"Kat Görevlisi":[2,2,1,0,"Yok"],"Reyon Görevlisi":[2,3,1,0,"Yok"],"Kasiyer":[2,3,1,0,"Yok"],"Garson":[2,1,1,0,"Yok"],"Barista":[2,1,1,0,"Yok"],"Büfeci":[2,1,1,0,"Yok"],"Kokoreççi":[2,1,0,0,"Yok"],"Balık satıcısı":[2,3,1,0,"Yok"],"Çiçekçi":[2,3,0,0,"Yok"],"Danışma Görevlisi":[2,12,1,0,"Yok"],"Havuz Görevlisi":[2,2,1,0,"Yok"],"Spa Görevlisi":[2,20,1,0,"Yok"],"Sıpa Görevlisi":[2,7,0,0,"Yok"],"Kurye":[2,4,2,0,"Ehliyet"],"Postacı":[2,4,1,0,"Yok"],"Bekçi":[2,8,1,0,"Yok"],"Park Bekçisi":[2,8,1,0,"Yok"],"Gece Koruyucusu":[2,8,1,0,"Yok"],"Makas Görevlisi":[2,4,1,0,"Yok"],"İnşaat İşçisi":[2,6,1,0,"Yok"],"Spor Salonu Resepsiyonisti":[2,14,1,0,"Yok"],"Animatör":[2,15,1,0,"Yok"],"Manav":[2,3,1,0,"Yok"],"Üretim İşçisi":[3,5,1,0,"Yok"],"Depo Görevlisi":[3,4,1,0,"Yok"],"Soğuk Depo Görevlisi":[3,4,1,0,"Yok"],"Liman İşçisi":[3,4,1,0,"Yok"],"Ton Balığı İşçisi":[3,5,1,0,"Yok"],"Palamar Görevlisi":[3,4,1,0,"Yok"],"Liman Görevlisi":[3,4,0,0,"Yok"],"Güvenlik Görevlisi":[3,8,0,0,"Sertifika"],"Banka Gişe Görevlisi":[3,11,1,0,"Yok"],"Bilet Gişe Görevlisi":[3,4,1,0,"Yok"],"Çağrı Merkezi Görevlisi":[3,12,1,0,"Yok"],"Bahçıvan":[3,7,1,0,"Yok"],"Çiftçi":[3,7,0,0,"Yok"],"Balıkçı":[3,7,0,0,"Yok"],"Ormancı":[3,7,0,0,"Eğitim"],"Kasap":[3,1,0,0,"Mesleki eğitim"],"Pastacı":[3,1,0,0,"Mesleki eğitim"],"Barmen":[3,1,1,0,"Yok"],"Resepsiyonist":[3,2,1,0,"Yok"],"Rezervasyon Görevlisi":[3,2,1,0,"Yok"],"Betoncu":[3,6,1,0,"Yok"],"Kalıpçı":[3,6,1,0,"Yok"],"Puantör":[3,6,1,0,"Yok"],"İnşaat Ustası":[4,6,0,1,"Yok"],"Duvar Ustası":[4,6,0,1,"Yok"],"Tesisat Ustası":[4,6,0,1,"Yok"],"Mekanik Tesisat Ustası":[4,6,0,1,"Mesleki sertifika"],"Elektrik Ustası":[4,6,0,1,"Mesleki sertifika"],"Hat Bakım Ustası":[4,4,0,1,"Yok"],"Demirci":[4,6,0,1,"Yok"],"Kaynakçı":[4,5,0,1,"Mesleki sertifika"],"Terzi":[4,20,0,1,"Yok"],"Terzi ve Eğitmen":[4,20,0,2,"Yok"],"Kuaför":[4,20,0,0,"Mesleki eğitim"],"Makyöz":[4,20,0,0,"Mesleki eğitim"],"Masör":[4,20,0,0,"Mesleki eğitim"],"Bisiklet Tamircisi":[4,4,0,1,"Yok"],"Kamyon Şoförü":[4,4,0,0,"Ehliyet"],"Tır Şoförü":[4,4,0,0,"Birden fazla şart"],"Balık Kamyonu Şoförü":[4,4,0,0,"Ehliyet"],"Ambulans Şoförü":[4,4,0,0,"Ehliyet + ilk yardım/ambulans kullanma sertifikası"],"Kondüktör":[4,4,0,1,"Yok"],"Aşçı":[4,1,0,1,"Yok"],"Teknik Servis Görevlisi":[4,0,0,1,"Yok"],"Grafiti Ustası":[4,15,0,1,"Yok"],"Protez Tırnak Uzmanı":[4,20,0,1,"Yok"],"Güzellik Uzmanı":[4,20,0,0,"Mesleki eğitim"],"İstasyon Görevlisi":[4,4,0,1,"Yok"],"Hareket Memuru":[4,4,0,1,"Yok"],"Forklift Operatörü":[5,4,0,1,"Sertifika"],"Makine Operatörü":[5,5,0,1,"Mesleki sertifika"],"Vinç Operatörü":[5,6,0,1,"Sertifika"],"Rıhtım Vinci Operatörü":[5,4,0,1,"Sertifika"],"Ekskavatör Operatörü":[5,6,0,1,"Sertifika"],"Makinist":[5,4,0,2,"Birden fazla şart"],"Asansör Teknisyeni":[5,0,0,0,"Teknik eğitim"],"Bakım Teknisyeni":[5,5,0,0,"Teknik eğitim"],"Ses Teknisyeni":[5,16,0,0,"Yok"],"Laboratuvar Teknisyeni":[5,19,0,0,"Eğitim"],"Gıda Teknisyeni":[5,5,0,0,"Teknik eğitim"],"Kalite Kontrol Teknisyeni":[5,5,0,0,"Teknik eğitim"],"Diş Teknisyeni":[5,9,0,0,"Eğitim"],"Laborant":[5,9,0,0,"Birden fazla şart"],"Cankurtaran":[5,8,0,0,"Sertifika"],"Su Sporları Eğitmeni":[5,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Sörf Eğitmeni":[5,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Sörfçü":[5,14,0,1,"Yok"],"Tur Rehberi":[5,2,0,0,"Sertifika"],"Turizm Rehberi":[5,2,0,0,"Sertifika"],"Stüdyo Asistanı":[5,16,0,0,"Yok"],"Arşiv Görevlisi":[5,12,0,0,"Yok"],"Sekreter":[6,12,0,1,"Yok"],"Büro Memuru":[6,12,0,1,"Özel kadro"],"Postane Memuru":[6,4,0,1,"Yok"],"Veznedar":[6,11,0,1,"Yok"],"Tıbbi Sekreter":[6,12,0,0,"Mesleki eğitim"],"Zabıt Kâtibi":[6,10,0,0,"Birden fazla şart"],"Mübaşir":[6,10,0,0,"Birden fazla şart"],"İcra Memuru":[6,10,0,0,"Birden fazla şart"],"Yönetici Asistanı":[6,12,0,1,"Yok"],"Klinik Asistanı":[6,9,0,0,"Mesleki eğitim"],"Müşteri Temsilcisi":[6,3,0,1,"Yok"],"Müşteri Hizmetleri Uzmanı":[6,3,0,1,"Yok"],"Rezervasyon Uzmanı":[6,2,0,1,"Yok"],"Seyahat Danışmanı":[6,2,0,1,"Yok"],"Satış Uzmanı":[6,3,0,1,"Yok"],"Konsiyerj":[6,2,0,2,"Yok"],"Reklam ve Pazarlama Personeli":[6,17,0,0,"Yok"],"Banka Memuru":[6,11,0,1,"Yok"],"Gümrük Memuru":[6,4,0,1,"Kamu personeli yeterliliği"],"Stilist":[6,20,0,2,"Yok"],"Polis":[7,8,0,0,"Birden fazla şart"],"Trafik Polisi":[7,8,0,0,"Birden fazla şart"],"Zabıta":[7,8,0,0,"Özel kadro"],"Paramedik":[7,9,0,0,"Birden fazla şart"],"Acil Tıp Teknisyeni":[7,9,0,0,"Birden fazla şart"],"Anestezi Teknikeri":[7,9,0,0,"Birden fazla şart"],"Hemşire Yardımcısı":[7,9,0,0,"Mesleki eğitim"],"Vardiya Amiri":[7,5,0,2,"Yok"],"Yoga Eğitmeni":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Pilates Eğitmeni":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Fitness Eğitmeni":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Spor Hocası":[8,14,0,0,"Eğitmenlik veya antrenörlük sertifikası"],"Dans Eğitmeni":[8,15,0,2,"Yok"],"Bale Eğitmeni":[8,15,0,2,"Yok"],"Bilişim Eğitmeni":[8,13,0,0,"Yok"],"Taekwondocu":[8,14,0,2,"Yok"],"Voleybol Oyuncusu":[8,14,0,2,"Yok"],"At Antrenörü":[8,7,0,1,"Yok"],"Kameraman":[8,16,0,1,"Yok"],"Fotoğrafçı":[8,16,0,1,"Yok"],"Ürün Fotoğrafçısı":[8,17,0,1,"Yok"],"Rötuş Uzmanı":[8,17,0,1,"Yok"],"Ressam":[8,15,0,1,"Yok"],"Resim Sanatçısı":[8,15,0,1,"Yok"],"Seramik Sanatçısı":[8,15,0,1,"Yok"],"Heykeltıraş":[8,15,0,1,"Yok"],"DJ":[8,15,0,1,"Yok"],"Müzisyen":[8,15,0,1,"Yok"],"Gitarist":[8,15,0,1,"Yok"],"Solist":[8,15,0,1,"Yok"],"Şarkıcı":[8,15,0,1,"Yok"],"Rock Müzik Sanatçısı":[8,15,0,1,"Yok"],"Doğaçlama Tiyatrocu":[8,15,0,1,"Yok"],"Oryantal Dans Hocası":[8,15,0,2,"Yok"],"Muhasebeci":[9,11,0,0,"Mesleki eğitim"],"Satın Alma Sorumlusu":[9,12,0,2,"Yok"],"Emlak Danışmanı":[9,3,0,0,"Mesleki sertifika"],"Sigorta Uzmanı":[9,11,0,0,"Mesleki eğitim"],"Hasar Uzmanı":[9,11,0,1,"Mesleki sertifika"],"Kredi Uzmanı":[9,11,0,1,"Yok"],"İK Uzmanı":[9,12,0,2,"Yok"],"İnsan Kaynakları Uzmanı":[9,12,0,2,"Yok"],"İşe Alım Uzmanı":[9,12,0,2,"Yok"],"İdari İşler Uzmanı":[9,12,0,2,"Yok"],"Lojistik Uzmanı":[9,4,0,2,"Yok"],"Lojistik Operasyon Uzmanı":[9,4,0,2,"Yok"],"Lojistik Planlama Uzmanı":[9,4,0,2,"Yok"],"Konteyner Planlama Uzmanı":[9,4,0,2,"Yok"],"Teknik Destek Uzmanı":[9,18,0,0,"Yok"],"Bilgi İşlem Uzmanı":[9,18,0,0,"Yok"],"IT Uzmanı":[9,18,0,0,"Yok"],"Sosyal Medya Uzmanı":[9,17,0,1,"Yok"],"E-Ticaret Uzmanı":[9,3,0,2,"Yok"],"Organizasyon Uzmanı":[9,17,0,1,"Yok"],"Etkinlik Koordinatörü":[9,17,0,2,"Yok"],"Mühendislik Proje Uzmanı":[9,19,0,1,"Yok"],"Kalite Kontrol Uzmanı":[9,5,0,2,"Yok"],"Değerleme Uzmanı":[9,11,0,1,"Mesleki sertifika"],"Halkla İlişkiler Uzmanı":[9,17,0,1,"Yok"],"Pazarlama Uzmanı":[9,17,0,1,"Yok"],"Reklamcı":[9,17,0,1,"Yok"],"İçerik Yazarı":[9,16,0,1,"Yok"],"Metin Yazarı":[9,17,0,1,"Yok"],"Redaktör":[9,16,0,1,"Yok"],"Çevirmen":[9,16,0,1,"Yok"],"Tercüman":[9,16,0,0,"Mesleki sertifika"],"Reklam Pazarlama Sorumlusu":[9,17,0,2,"Yok"],"Öğretmen":[10,13,0,0,"Eğitim"],"Rehber Öğretmen":[10,13,0,0,"Eğitim"],"İngilizce Öğretmeni":[10,13,0,0,"Eğitim"],"Almanca Öğretmeni":[10,13,0,0,"Eğitim"],"Edebiyat Öğretmeni":[10,13,0,0,"Eğitim"],"Matematik Öğretmeni":[10,13,0,0,"Eğitim"],"Resim Öğretmeni":[10,13,0,0,"Eğitim"],"Müzik Öğretmeni":[10,13,0,0,"Eğitim"],"Beden Eğitimi Öğretmeni":[10,13,0,0,"Eğitim"],"Okul Öncesi Öğretmeni":[10,13,0,0,"Eğitim"],"Anasınıfı Öğretmeni":[10,13,0,0,"Eğitim"],"Gitar Öğretmeni":[10,13,0,0,"Mesleki eğitim"],"Piyano Öğretmeni":[10,13,0,0,"Mesleki eğitim"],"Şan Öğretmeni":[10,13,0,0,"Mesleki eğitim"],"Yazılım Eğitmeni":[10,13,0,1,"Yok"],"Eğitim Danışmanı":[10,13,0,2,"Yok"],"Hemşire":[10,9,0,0,"Eğitim"],"Ebe":[10,9,0,0,"Birden fazla şart"],"Fizyoterapist":[10,9,0,0,"Eğitim"],"Diyetisyen":[10,9,0,0,"Eğitim"],"Çocuk Gelişimi Uzmanı":[10,9,0,0,"Üniversite veya ileri eğitim: çocuk gelişimi eğitimi"],"Koreograf":[10,15,0,3,"Yok"],"Spiker":[10,16,0,2,"Yok"],"Radyo Programcısı":[10,16,0,1,"Yok"],"Muhabir":[10,16,0,1,"Yok"],"Gazeteci":[10,16,0,2,"Yok"],"Editör":[10,16,0,2,"Yok"],"Kurgucu":[10,16,0,1,"Yok"],"Haber Spikeri":[10,16,0,2,"Yok"],"Haber Sunucusu":[10,16,0,2,"Yok"],"Grafik Tasarımcı":[11,17,0,2,"Yok"],"Web Tasarımcı":[11,18,0,1,"Yok"],"3B Sanatçı":[11,17,0,2,"Yok"],"Oyun Tasarımcısı":[11,18,0,1,"Yok"],"Moda Tasarımcısı":[11,20,0,3,"Yok"],"Modacı":[11,20,0,3,"Yok"],"İç Mimar":[11,6,0,0,"Eğitim"],"İş Analisti":[11,12,0,2,"Yok"],"Veri Analisti":[11,18,0,1,"Yok"],"Finans Uzmanı":[11,11,0,2,"Yok"],"Ağ Uzmanı":[11,18,0,1,"Yok"],"Yazılım Test Uzmanı":[11,18,0,1,"Yok"],"Araştırmacı":[11,19,0,2,"Yok"],"Biyolog":[11,19,0,0,"Üniversite veya ileri eğitim: biyoloji eğitimi"],"İş Güvenliği Uzmanı":[11,6,0,2,"Sertifika"],"Başmuhabir":[11,16,0,3,"Yok"],"Liman Koordinatörü":[11,4,0,3,"Yok"],"Banka Koordinatörü":[11,11,0,3,"Yok"],"Kafe Sahibi":[11,1,0,-1,"Yok"],"Yazılımcı":[12,18,0,2,"Yok"],"Oyun Geliştirici":[12,18,0,2,"Yok"],"Mobil Uygulama Geliştirici":[12,18,0,2,"Yok"],"Bilişim Uzmanı":[12,18,0,2,"Yok"],"Endüstri Mühendisi":[12,19,0,0,"Eğitim"],"Üretim Mühendisi":[12,19,0,0,"Eğitim"],"Makine Mühendisi":[12,19,0,0,"Eğitim"],"İnşaat Mühendisi":[12,19,0,0,"Eğitim"],"Elektrik Mühendisi":[12,19,0,0,"Eğitim"],"Elektrik-Elektronik Mühendisi":[12,19,0,0,"Eğitim"],"Harita Mühendisi":[12,19,0,0,"Eğitim"],"Mimar":[12,6,0,0,"Eğitim"],"Kılavuz Kaptan":[12,4,0,3,"Birden fazla şart"],"Komiser Yardımcısı":[12,8,0,2,"Birden fazla şart"],"Veri Bilimci":[13,18,0,3,"Yok"],"Siber Güvenlik Uzmanı":[13,18,0,3,"Yok"],"Finans Analisti":[13,11,0,2,"Yok"],"Yatırım Danışmanı":[13,11,0,2,"Sertifika"],"Borsa Brokeri":[13,11,0,2,"Sertifika"],"Mali Müşavir":[13,11,0,2,"Birden fazla şart"],"Kurumsal Proje Yöneticisi":[13,12,0,3,"Yok"],"Yönetim Danışmanı":[13,12,0,3,"Yok"],"Hukuk Danışmanı":[13,10,0,2,"Eğitim"],"Psikolog":[13,9,0,0,"Eğitim"],"Adli Psikolog":[13,9,0,1,"Üniversite veya ileri eğitim: psikoloji eğitimi + adli psikoloji uzmanlığı"],"Veteriner":[13,7,0,0,"Eğitim"],"Koordinatör Veteriner":[13,7,0,3,"Eğitim"],"Eczacı":[13,9,0,0,"Birden fazla şart"],"Ekonomist":[13,11,0,0,"Eğitim"],"Avukat":[14,10,0,1,"Birden fazla şart"],"Diş Hekimi":[14,9,0,0,"Eğitim"],"Doktor":[15,9,0,0,"Eğitim"],"Çocuk Doktoru":[15,9,0,2,"Birden fazla şart"],"Göz Doktoru":[15,9,0,2,"Birden fazla şart"],"Acil Doktoru":[15,9,0,2,"Birden fazla şart"],"Kadın Doğum Doktoru":[15,9,0,2,"Birden fazla şart"],"Psikiyatrist":[15,9,0,2,"Birden fazla şart"],"Hâkim":[16,10,0,3,"Birden fazla şart"],"Savcı":[16,10,0,3,"Birden fazla şart"],"Cerrah":[17,9,0,2,"Birden fazla şart"],"Beyin Cerrahı":[18,9,0,3,"Birden fazla şart"],"Kalp Cerrahı":[18,9,0,3,"Birden fazla şart"]};
 	const UCRET = [72, 96, 108, 120, 138, 150, 162, 180, 192, 210, 228, 252, 288, 324, 360, 408, 456, 504, 552];   // [0] temel; saatlik
 	const AY0 = 1792659600000, GUN = 86400000;   // 22 Ekim 2026 12:00 TR
 	const ILK = 29;   // ilk ilan günü: 20 Kasım 2026 12:00 TR
-	const KADRO = 20, BEDEL = 250, IADESIZ = 66;   // IADESIZ: oyun_kurallari.gd ile aynı
+	const KADRO = 20, BEDEL = 250;
 	const SEVIYE = [["Başlangıç", 0], ["Deneyimli", 10], ["Usta", 30], ["Efsane", 90]];   // aktif gün
 	const TUR = { eh: ["Ehliyet ve sürüş eğitimi", 17280, 5], ms: ["Mesleki sertifika", 25920, 7], ea: ["Eğitmenlik/antrenörlük sertifikası", 34560, 10],
 		me: ["Mesleki eğitim", 43200, 14], te: ["Teknik eğitim", 60480, 21], un: ["Üniversite eğitimi", 103680, 30], ie: ["İleri eğitim veya uzmanlık", 129600, 30] };
@@ -1805,26 +1727,7 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 	for (const m of Object.keys(M).sort()) if (YTUR[M[m][4]]) KURS.push([YTUR[M[m][4]] + ":" + m, m, YTUR[M[m][4]], ""]);
 	KURS.push(["ms:Ambulans Şoförü", "Ambulans Şoförü · ilk yardım ve ambulans kullanma", "ms", "eh"],
 		["un:cocuk", "Çocuk Gelişimi Uzmanı · çocuk gelişimi eğitimi", "un", ""], ["un:biyoloji", "Biyolog · biyoloji eğitimi", "un", ""],
-		["un:psikoloji", "Psikoloji eğitimi", "un", ""], ["ie:adli", "Adli Psikolog · adli psikoloji uzmanlığı", "ie", "un:psikoloji"],
-		["un:hukuk", "Hukuk eğitimi", "un", ""], ["un:tip", "Tıp eğitimi", "un", ""], ["un:dis", "Diş hekimliği eğitimi", "un", ""],
-		["un:eczaci", "Eczacılık eğitimi", "un", ""], ["un:hemsire", "Hemşirelik eğitimi", "un", ""], ["un:ebe", "Ebelik eğitimi", "un", ""],
-		["un:fizyo", "Fizyoterapi eğitimi", "un", ""], ["un:diyet", "Beslenme ve diyetetik eğitimi", "un", ""], ["un:veteriner", "Veterinerlik eğitimi", "un", ""],
-		["un:ogretmen", "Öğretmenlik eğitimi", "un", ""], ["un:muhendis", "Mühendislik eğitimi", "un", ""], ["un:mimar", "Mimarlık eğitimi", "un", ""],
-		["un:ekonomi", "Ekonomi eğitimi", "un", ""], ["un:deniz", "Denizcilik eğitimi", "un", ""], ["ie:acil", "Acil tıp uzmanlığı", "ie", "un:tip"],
-		["ie:goz", "Göz hastalıkları uzmanlığı", "ie", "un:tip"], ["ie:cocuk", "Çocuk hastalıkları uzmanlığı", "ie", "un:tip"], ["ie:kadin", "Kadın doğum uzmanlığı", "ie", "un:tip"],
-		["ie:psikiyatri", "Psikiyatri uzmanlığı", "ie", "un:tip"], ["ie:cerrahi", "Cerrahi uzmanlığı", "ie", "un:tip"], ["ie:beyin", "Beyin cerrahisi uzmanlığı", "ie", "ie:cerrahi"],
-		["ie:kalp", "Kalp cerrahisi uzmanlığı", "ie", "ie:cerrahi"], ["me:polis", "Polis eğitimi", "me", ""], ["me:makinist", "Makinistlik eğitimi", "me", ""],
-		["me:orman", "Orman eğitimi", "me", ""], ["te:laboratuvar", "Laboratuvar teknisyenliği eğitimi", "te", ""], ["me:laborant", "Laborantlık eğitimi", "me", ""],
-		["me:dis", "Diş teknisyenliği eğitimi", "me", ""], ["me:att", "Acil tıp teknisyenliği eğitimi", "me", ""], ["me:paramedik", "Paramedik eğitimi", "me", ""],
-		["me:anestezi", "Anestezi teknikerliği eğitimi", "me", ""], ["ms:makinist", "Makinist belgesi", "ms", "me:makinist"], ["ms:kaptan", "Kaptanlık belgesi", "ms", "un:deniz"],
-		["ms:musavir", "Mali müşavirlik ruhsatı", "ms", "un:ekonomi"], ["ms:tir", "Tır şoförlüğü belgesi", "ms", "eh"], ["ms:guvenlik", "Güvenlik görevlisi sertifikası", "ms", ""],
-		["ms:cankurtaran", "Cankurtaran belgesi", "ms", ""], ["ms:rehber", "Rehberlik ruhsatı", "ms", ""], ["ms:forklift", "Forklift operatörü sertifikası", "ms", ""],
-		["ms:vinc", "Vinç operatörü sertifikası", "ms", ""], ["ms:rihtim", "Rıhtım vinci operatörü sertifikası", "ms", ""], ["ms:ekskavator", "Ekskavatör operatörü sertifikası", "ms", ""],
-		["ms:isg", "İş güvenliği uzmanı sertifikası", "ms", ""], ["ms:yatirim", "Yatırım danışmanlığı sertifikası", "ms", ""], ["ms:borsa", "Borsa brokerliği sertifikası", "ms", ""]);
-	// Eğitim, sertifika ya da birden fazla şart isteyen meslekler: gereken kurslar, sırayla. oyun_kurallari.gd SART ile aynı.
-	const SART = {"Stajyer Avukat": ["un:hukuk"], "Avukat": ["un:hukuk"], "Hukuk Danışmanı": ["un:hukuk"], "Hâkim": ["un:hukuk"], "Savcı": ["un:hukuk"], "Doktor": ["un:tip"], "Acil Doktoru": ["un:tip", "ie:acil"], "Göz Doktoru": ["un:tip", "ie:goz"], "Çocuk Doktoru": ["un:tip", "ie:cocuk"], "Kadın Doğum Doktoru": ["un:tip", "ie:kadin"], "Psikiyatrist": ["un:tip", "ie:psikiyatri"], "Cerrah": ["un:tip", "ie:cerrahi"], "Beyin Cerrahı": ["un:tip", "ie:cerrahi", "ie:beyin"], "Kalp Cerrahı": ["un:tip", "ie:cerrahi", "ie:kalp"], "Diş Hekimi": ["un:dis"], "Eczacı": ["un:eczaci"], "Hemşire": ["un:hemsire"], "Stajyer Hemşire": ["un:hemsire"], "Ebe": ["un:ebe"], "Fizyoterapist": ["un:fizyo"], "Diyetisyen": ["un:diyet"], "Psikolog": ["un:psikoloji"], "Veteriner": ["un:veteriner"], "Koordinatör Veteriner": ["un:veteriner"], "Mimar": ["un:mimar"], "İç Mimar": ["un:mimar"], "Ekonomist": ["un:ekonomi"], "Mali Müşavir": ["un:ekonomi", "ms:musavir"], "Kılavuz Kaptan": ["un:deniz", "ms:kaptan"], "Polis": ["me:polis"], "Trafik Polisi": ["me:polis"], "Komiser Yardımcısı": ["me:polis"], "Makinist": ["me:makinist", "ms:makinist"], "Ormancı": ["me:orman"], "Laboratuvar Teknisyeni": ["te:laboratuvar"], "Laborant": ["me:laborant"], "Diş Teknisyeni": ["me:dis"], "Acil Tıp Teknisyeni": ["me:att"], "Paramedik": ["me:paramedik"], "Anestezi Teknikeri": ["me:anestezi"], "Tır Şoförü": ["eh", "ms:tir"], "Güvenlik Görevlisi": ["ms:guvenlik"], "Cankurtaran": ["ms:cankurtaran"], "Tur Rehberi": ["ms:rehber"], "Turizm Rehberi": ["ms:rehber"], "Forklift Operatörü": ["ms:forklift"], "Vinç Operatörü": ["ms:vinc"], "Rıhtım Vinci Operatörü": ["ms:rihtim"], "Ekskavatör Operatörü": ["ms:ekskavator"], "İş Güvenliği Uzmanı": ["ms:isg"], "Yatırım Danışmanı": ["ms:yatirim"], "Borsa Brokeri": ["ms:borsa"], "Öğretmen": ["un:ogretmen"], "Rehber Öğretmen": ["un:ogretmen"], "İngilizce Öğretmeni": ["un:ogretmen"], "Almanca Öğretmeni": ["un:ogretmen"], "Edebiyat Öğretmeni": ["un:ogretmen"], "Matematik Öğretmeni": ["un:ogretmen"], "Resim Öğretmeni": ["un:ogretmen"], "Müzik Öğretmeni": ["un:ogretmen"], "Beden Eğitimi Öğretmeni": ["un:ogretmen"], "Okul Öncesi Öğretmeni": ["un:ogretmen"], "Anasınıfı Öğretmeni": ["un:ogretmen"], "Endüstri Mühendisi": ["un:muhendis"], "Üretim Mühendisi": ["un:muhendis"], "Makine Mühendisi": ["un:muhendis"], "İnşaat Mühendisi": ["un:muhendis"], "Elektrik Mühendisi": ["un:muhendis"], "Elektrik-Elektronik Mühendisi": ["un:muhendis"], "Harita Mühendisi": ["un:muhendis"]};
-	// İş kazası (26 Aralık 2026): [basamak, her oyun ayında yüzde]; alan sırası ALAN gibi. Kaza hesabı durum.gd'de.
-	const KAZA = [["Düşük", 0], ["Orta", 4], ["Yüksek", 10]], KAZA_ALAN = [1, 1, 0, 0, 2, 2, 2, 2, 2, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+		["un:psikoloji", "Adli Psikolog · psikoloji eğitimi", "un", ""], ["ie:adli", "Adli Psikolog · adli psikoloji uzmanlığı", "ie", "un:psikoloji"]);
 	const gunNo = (ms) => Math.floor((ms - AY0) / GUN);
 	const gunAnah = (ms) => new Date(ms - 9 * 3600e3).toISOString().slice(0, 10).replace(/-/g, "");
 	function rastgele(s) {
@@ -1883,535 +1786,15 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 		}
 		return { ilan, kisi: ilk };
 	}
-	// KARİYER İLANLARI (kararlar 18 Kasım – 26 Aralık 2026): boş kadrolardan, gün içinde rastgele saatte; 24 saat açık, 2 kadro
-	// (biri Hemen Al ile kapanabilir), eşit kura. oyun_kurallari.gd ile AYNI hesap: biri değişirse öteki de değişir.
-	// basvuru/g<gün>/i<ilan>/<kişi> = an; "!al" = {k, t} Hemen Al. Günlük ilan sayısı (kullanıcı, 2026-12-29): ilk 10 gün 90–150, sonra 30–40.
-	const ILAN2 = 66, ILAN_ILK_GUN = 10, KILIT = 172800000, GUNLUK_BASVURU = 5, _il2 = {};
-	function ilanlar2(n) {
-		if (n < ILAN2) return [];
-		if (_il2[n]) return _il2[n];
-		const satir = [], torba = [];
-		for (const [yer, x] of Object.entries(IS_YERI)) for (const c of x.split("|")) {
-			const [m, a] = c.split(":");
-			for (let j = 0; j < +a; j++) torba.push(satir.length);
-			satir.push([yer, m, +a]);
-		}
-		const ilk = n < ILAN2 + ILAN_ILK_GUN, r = rastgele("ilan|" + n), adet = (ilk ? 90 : 30) + Math.floor(r() * (ilk ? 61 : 11)), l = [], alinan = new Set();
-		for (const x of karistir(torba, "ilan|" + n + "|sec")) {
-			if (l.length >= adet) break;
-			if (alinan.has(x)) continue;
-			alinan.add(x);
-			const t = AY0 + n * GUN + Math.floor(r() * 1440) * 60000;
-			l.push({ i: l.length, key: "i" + l.length, yer: satir[x][0], m: satir[x][1], a: satir[x][2], t, s: t + GUN });
-		}
-		return (_il2[n] = l);
-	}
-	const baslangicMi = (m) => M[m][3] === 0 && ["Yok", "Ehliyet"].includes(M[m][4]) && M[m][0] <= 3 && m !== "Liman Görevlisi";
-	const ilanBedel = (m) => baslangicMi(m) ? BEDEL : Math.floor(UCRET[M[m][0]] * 0.6 + 0.5) * 10;   // aylık brütün %5'i
-	const ilanAylik = (m) => UCRET[M[m][0]] * 120;   // Hemen Al: 1 aylık brüt (20 iş günü × 6 saat)
-	function ilanSart(m, alanGun, yet) {   // eksik şartın yazısı, tamamsa ""
-		if (seviye(alanGun) < M[m][3]) return SEVIYE[M[m][3]][0] + " uzmanlığı gerekir";
-		const ek = M[m][4], gerek = [];
-		if (ek === "Yok") return "";
-		if (ek.startsWith("Ehliyet")) gerek.push("eh");
-		if (m === "Ambulans Şoförü") gerek.push("ms:Ambulans Şoförü");
-		if (YTUR[ek]) gerek.push(YTUR[ek] + ":" + m);
-		gerek.push(...(SART[m] || []));
-		gerek.push(...({ "Çocuk Gelişimi Uzmanı": ["un:cocuk"], "Biyolog": ["un:biyoloji"], "Adli Psikolog": ["un:psikoloji", "ie:adli"] }[m] || []));
-		if (!gerek.length) return "Eğitim gerekir";   // kursu henüz tanımlı değil
-		const yok = gerek.find((x) => !(yet || {})[x]);
-		return yok ? (SART[m] ? KURS.find((x) => x[0] === yok)[1] : ek.split(":")[0]) + " gerekir" : "";
-	}
-	// YÖNETİCİ KOLTUKLARI (kararlar 26–27 Aralık 2026; yonetim_yapisi.html). oyun_kurallari.gd YONETIM ile AYNI hesap.
-	// Her kariyer alanında, bir basamağın şartını sağlayan her 3 oyuncuya 1 koltuk açılır. Tek kadro, Hemen Al yok, eşit kura,
-	// görev 60 gerçek gün; başvuran yoksa ertesi gün yeniden ilana çıkar. basvuru/g<gün>/y<satır>_<sıra>/<kişi> = an.
-	// [iş yeri, birim, unvan, basamak (1 müdür, 2 birim yöneticisi, 3 yardımcı, 4 en üst), yapmış olması gereken basamak, maaş grubu, alan, koltuk]
-	const YONETIM = [
-		["Miniakent Bankası", "Gişe", "Müdür", 1, 0, 9, 11, 33],
-		["Miniakent Bankası", "Gişe", "Birim Yöneticisi", 2, 1, 11, 11, 1],
-		["Miniakent Bankası", "Şube Operasyon", "Müdür", 1, 0, 9, 11, 18],
-		["Miniakent Bankası", "Şube Operasyon", "Birim Yöneticisi", 2, 1, 11, 11, 1],
-		["Miniakent Bankası", "Müşteri İlişkileri", "Müdür", 1, 0, 9, 3, 13],
-		["Miniakent Bankası", "Müşteri İlişkileri", "Birim Yöneticisi", 2, 1, 11, 3, 1],
-		["Miniakent Bankası", "Çağrı Merkezi", "Müdür", 1, 0, 9, 12, 13],
-		["Miniakent Bankası", "Çağrı Merkezi", "Birim Yöneticisi", 2, 1, 11, 12, 1],
-		["Miniakent Bankası", "Kredi", "Müdür", 1, 0, 10, 11, 13],
-		["Miniakent Bankası", "Kredi", "Birim Yöneticisi", 2, 1, 11, 11, 1],
-		["Miniakent Bankası", "Yatırım", "Müdür", 1, 0, 14, 11, 4],
-		["Miniakent Bankası", "Yatırım", "Birim Yöneticisi", 2, 1, 15, 11, 1],
-		["Miniakent Bankası", "Bilgi Teknolojileri", "Müdür", 1, 0, 13, 18, 9],
-		["Miniakent Bankası", "Bilgi Teknolojileri", "Birim Yöneticisi", 2, 1, 14, 18, 1],
-		["Miniakent Bankası", "Muhasebe", "Müdür", 1, 0, 10, 11, 9],
-		["Miniakent Bankası", "Muhasebe", "Birim Yöneticisi", 2, 1, 11, 11, 1],
-		["Miniakent Bankası", "Pazarlama ve İletişim", "Müdür", 1, 0, 10, 17, 9],
-		["Miniakent Bankası", "Pazarlama ve İletişim", "Birim Yöneticisi", 2, 1, 11, 17, 1],
-		["Miniakent Bankası", "Destek Hizmetleri", "Müdür", 1, 0, 10, 8, 20],
-		["Miniakent Bankası", "Destek Hizmetleri", "Birim Yöneticisi", 2, 1, 11, 8, 1],
-		["Miniakent Bankası", "Bireysel Bankacılık", "Genel Müdür Yardımcısı", 3, 2, 13, 11, 1],
-		["Miniakent Bankası", "Kredi ve Yatırım", "Genel Müdür Yardımcısı", 3, 2, 16, 11, 1],
-		["Miniakent Bankası", "Operasyon ve Teknoloji", "Genel Müdür Yardımcısı", 3, 2, 15, 11, 1],
-		["Miniakent Bankası", "Pazarlama ve Destek", "Genel Müdür Yardımcısı", 3, 2, 13, 8, 1],
-		["Miniakent Bankası", "", "Genel Müdür", 4, 3, 17, 11, 1],
-		["Miniakent Limanı", "Kılavuzluk", "Müdür", 1, 0, 13, 4, 1],
-		["Miniakent Limanı", "Kılavuzluk", "Birim Yöneticisi", 2, 1, 14, 4, 1],
-		["Miniakent Limanı", "Palamar", "Müdür", 1, 0, 9, 4, 3],
-		["Miniakent Limanı", "Palamar", "Birim Yöneticisi", 2, 1, 11, 4, 1],
-		["Miniakent Limanı", "Vinç", "Müdür", 1, 0, 9, 4, 3],
-		["Miniakent Limanı", "Vinç", "Birim Yöneticisi", 2, 1, 11, 4, 1],
-		["Miniakent Limanı", "Rıhtım", "Müdür", 1, 0, 9, 4, 10],
-		["Miniakent Limanı", "Rıhtım", "Birim Yöneticisi", 2, 1, 11, 4, 1],
-		["Miniakent Limanı", "Depo", "Müdür", 1, 0, 9, 4, 5],
-		["Miniakent Limanı", "Depo", "Birim Yöneticisi", 2, 1, 11, 4, 1],
-		["Miniakent Limanı", "Konteyner", "Müdür", 1, 0, 10, 4, 5],
-		["Miniakent Limanı", "Konteyner", "Birim Yöneticisi", 2, 1, 11, 4, 1],
-		["Miniakent Limanı", "Kara Taşımacılığı", "Müdür", 1, 0, 9, 4, 3],
-		["Miniakent Limanı", "Kara Taşımacılığı", "Birim Yöneticisi", 2, 1, 11, 4, 1],
-		["Miniakent Limanı", "Gümrük ve Güvenlik", "Müdür", 1, 0, 12, 4, 3],
-		["Miniakent Limanı", "Gümrük ve Güvenlik", "Birim Yöneticisi", 2, 1, 13, 4, 1],
-		["Miniakent Limanı", "Deniz Tarafı", "Koordinatör Yardımcısı", 3, 2, 15, 4, 1],
-		["Miniakent Limanı", "Kara Tarafı", "Koordinatör Yardımcısı", 3, 2, 14, 4, 1],
-		["Miniakent Limanı", "", "Liman Koordinatörü", 4, 3, 16, 4, 1],
-		["Miniakent Fabrikası 1 · Sanayi Bölgesi", "Üretim", "Vardiya Amiri", 1, 0, 9, 5, 17],
-		["Miniakent Fabrikası 1 · Sanayi Bölgesi", "Üretim", "Birim Yöneticisi", 2, 1, 11, 5, 1],
-		["Miniakent Fabrikası 1 · Sanayi Bölgesi", "Paketleme", "Vardiya Amiri", 1, 0, 9, 5, 4],
-		["Miniakent Fabrikası 1 · Sanayi Bölgesi", "Paketleme", "Birim Yöneticisi", 2, 1, 11, 5, 1],
-		["Miniakent Fabrikası 1 · Sanayi Bölgesi", "Kalite ve Mühendislik", "Vardiya Amiri", 1, 0, 13, 5, 2],
-		["Miniakent Fabrikası 1 · Sanayi Bölgesi", "Kalite ve Mühendislik", "Birim Yöneticisi", 2, 1, 14, 5, 1],
-		["Miniakent Fabrikası 1 · Sanayi Bölgesi", "Depo ve Sevkiyat", "Vardiya Amiri", 1, 0, 9, 4, 5],
-		["Miniakent Fabrikası 1 · Sanayi Bölgesi", "Depo ve Sevkiyat", "Birim Yöneticisi", 2, 1, 11, 4, 1],
-		["Miniakent Fabrikası 1 · Sanayi Bölgesi", "Bakım", "Vardiya Amiri", 1, 0, 9, 5, 2],
-		["Miniakent Fabrikası 1 · Sanayi Bölgesi", "Bakım", "Birim Yöneticisi", 2, 1, 11, 5, 1],
-		["Miniakent Fabrikası 1 · Sanayi Bölgesi", "Üretim", "Genel Müdür Yardımcısı", 3, 2, 15, 5, 1],
-		["Miniakent Fabrikası 1 · Sanayi Bölgesi", "Lojistik ve Bakım", "Genel Müdür Yardımcısı", 3, 2, 13, 4, 1],
-		["Miniakent Fabrikası 1 · Sanayi Bölgesi", "", "Genel Müdür", 4, 3, 16, 5, 1],
-		["Miniakent Fabrikası 2 · Sanayi Bölgesi", "Üretim", "Vardiya Amiri", 1, 0, 9, 5, 16],
-		["Miniakent Fabrikası 2 · Sanayi Bölgesi", "Üretim", "Birim Yöneticisi", 2, 1, 11, 5, 1],
-		["Miniakent Fabrikası 2 · Sanayi Bölgesi", "Paketleme", "Vardiya Amiri", 1, 0, 9, 5, 4],
-		["Miniakent Fabrikası 2 · Sanayi Bölgesi", "Paketleme", "Birim Yöneticisi", 2, 1, 11, 5, 1],
-		["Miniakent Fabrikası 2 · Sanayi Bölgesi", "Kalite ve Mühendislik", "Vardiya Amiri", 1, 0, 13, 19, 3],
-		["Miniakent Fabrikası 2 · Sanayi Bölgesi", "Kalite ve Mühendislik", "Birim Yöneticisi", 2, 1, 14, 19, 1],
-		["Miniakent Fabrikası 2 · Sanayi Bölgesi", "Depo ve Sevkiyat", "Vardiya Amiri", 1, 0, 9, 4, 4],
-		["Miniakent Fabrikası 2 · Sanayi Bölgesi", "Depo ve Sevkiyat", "Birim Yöneticisi", 2, 1, 11, 4, 1],
-		["Miniakent Fabrikası 2 · Sanayi Bölgesi", "Bakım", "Vardiya Amiri", 1, 0, 9, 5, 2],
-		["Miniakent Fabrikası 2 · Sanayi Bölgesi", "Bakım", "Birim Yöneticisi", 2, 1, 11, 5, 1],
-		["Miniakent Fabrikası 2 · Sanayi Bölgesi", "Üretim", "Genel Müdür Yardımcısı", 3, 2, 15, 5, 1],
-		["Miniakent Fabrikası 2 · Sanayi Bölgesi", "Lojistik ve Bakım", "Genel Müdür Yardımcısı", 3, 2, 13, 4, 1],
-		["Miniakent Fabrikası 2 · Sanayi Bölgesi", "", "Genel Müdür", 4, 3, 16, 5, 1],
-		["Miniakent Sağlık Merkezi · Miniakent Plaza, Kat 2", "Hemşire", "Müdür", 1, 0, 11, 9, 7],
-		["Miniakent Sağlık Merkezi · Miniakent Plaza, Kat 2", "Hemşire", "Birim Yöneticisi", 2, 1, 12, 9, 1],
-		["Miniakent Sağlık Merkezi · Miniakent Plaza, Kat 2", "Doktor", "Müdür", 1, 0, 16, 9, 6],
-		["Miniakent Sağlık Merkezi · Miniakent Plaza, Kat 2", "Doktor", "Birim Yöneticisi", 2, 1, 17, 9, 1],
-		["Miniakent Sağlık Merkezi · Miniakent Plaza, Kat 2", "Tıbbi Sekreter", "Müdür", 1, 0, 9, 12, 3],
-		["Miniakent Sağlık Merkezi · Miniakent Plaza, Kat 2", "Tıbbi Sekreter", "Birim Yöneticisi", 2, 1, 11, 12, 1],
-		["Miniakent Sağlık Merkezi · Miniakent Plaza, Kat 2", "Diş Hekimi", "Müdür", 1, 0, 15, 9, 2],
-		["Miniakent Sağlık Merkezi · Miniakent Plaza, Kat 2", "Diş Hekimi", "Birim Yöneticisi", 2, 1, 16, 9, 1],
-		["Miniakent Sağlık Merkezi · Miniakent Plaza, Kat 2", "Fizyoterapist", "Müdür", 1, 0, 11, 9, 2],
-		["Miniakent Sağlık Merkezi · Miniakent Plaza, Kat 2", "Fizyoterapist", "Birim Yöneticisi", 2, 1, 12, 9, 1],
-		["Miniakent Sağlık Merkezi · Miniakent Plaza, Kat 2", "Psikolog", "Müdür", 1, 0, 14, 9, 1],
-		["Miniakent Sağlık Merkezi · Miniakent Plaza, Kat 2", "Psikolog", "Birim Yöneticisi", 2, 1, 15, 9, 1],
-		["Miniakent Sağlık Merkezi · Miniakent Plaza, Kat 2", "Diş Teknisyeni", "Müdür", 1, 0, 9, 9, 1],
-		["Miniakent Sağlık Merkezi · Miniakent Plaza, Kat 2", "Diş Teknisyeni", "Birim Yöneticisi", 2, 1, 11, 9, 1],
-		["Miniakent Sağlık Merkezi · Miniakent Plaza, Kat 2", "Diyetisyen", "Müdür", 1, 0, 11, 9, 1],
-		["Miniakent Sağlık Merkezi · Miniakent Plaza, Kat 2", "Diyetisyen", "Birim Yöneticisi", 2, 1, 12, 9, 1],
-		["Miniakent Sağlık Merkezi · Miniakent Plaza, Kat 2", "", "Genel Müdür", 4, 2, 18, 9, 1],
-		["Miniakent Mimarlık Atölyesi · Miniakent Plaza, Kat 5", "Mimar", "Müdür", 1, 0, 13, 6, 14],
-		["Miniakent Mimarlık Atölyesi · Miniakent Plaza, Kat 5", "Mimar", "Birim Yöneticisi", 2, 1, 14, 6, 1],
-		["Miniakent Mimarlık Atölyesi · Miniakent Plaza, Kat 5", "İç Mimar", "Müdür", 1, 0, 12, 6, 10],
-		["Miniakent Mimarlık Atölyesi · Miniakent Plaza, Kat 5", "İç Mimar", "Birim Yöneticisi", 2, 1, 13, 6, 1],
-		["Miniakent Mimarlık Atölyesi · Miniakent Plaza, Kat 5", "", "Genel Müdür", 4, 2, 15, 6, 1],
-		["Miniakent Belediyesi", "Temizlik İşleri", "Müdür", 1, 0, 9, 0, 19],
-		["Miniakent Belediyesi", "Temizlik İşleri", "Birim Yöneticisi", 2, 1, 11, 0, 1],
-		["Miniakent Belediyesi", "Zabıta", "Müdür", 1, 0, 9, 8, 4],
-		["Miniakent Belediyesi", "Zabıta", "Birim Yöneticisi", 2, 1, 11, 8, 1],
-		["Miniakent Belediyesi", "", "Belediye Başkan Yardımcısı", 4, 2, 13, 0, 1],
-		["Grand Miniakent Oteli", "Kat Hizmetleri", "Müdür", 1, 0, 9, 2, 6],
-		["Grand Miniakent Oteli", "Kat Hizmetleri", "Birim Yöneticisi", 2, 1, 11, 2, 1],
-		["Grand Miniakent Oteli", "Yiyecek ve İçecek", "Müdür", 1, 0, 9, 1, 7],
-		["Grand Miniakent Oteli", "Yiyecek ve İçecek", "Birim Yöneticisi", 2, 1, 11, 1, 1],
-		["Grand Miniakent Oteli", "Ön Büro", "Müdür", 1, 0, 9, 2, 4],
-		["Grand Miniakent Oteli", "Ön Büro", "Birim Yöneticisi", 2, 1, 11, 2, 1],
-		["Grand Miniakent Oteli", "Eğlence ve Spa", "Müdür", 1, 0, 9, 15, 3],
-		["Grand Miniakent Oteli", "Eğlence ve Spa", "Birim Yöneticisi", 2, 1, 11, 15, 1],
-		["Grand Miniakent Oteli", "Teknik ve Bahçe", "Müdür", 1, 0, 9, 6, 1],
-		["Grand Miniakent Oteli", "Teknik ve Bahçe", "Birim Yöneticisi", 2, 1, 11, 6, 1],
-		["Grand Miniakent Oteli", "Güvenlik", "Müdür", 1, 0, 9, 8, 1],
-		["Grand Miniakent Oteli", "Güvenlik", "Birim Yöneticisi", 2, 1, 11, 8, 1],
-		["Grand Miniakent Oteli", "İdari İşler", "Müdür", 1, 0, 10, 11, 1],
-		["Grand Miniakent Oteli", "İdari İşler", "Birim Yöneticisi", 2, 1, 11, 11, 1],
-		["Grand Miniakent Oteli", "", "Genel Müdür", 4, 2, 13, 2, 1],
-		["Miniakent Spor Salonu · Miniakent Plaza, Kat 1", "Spor Hocası", "Müdür", 1, 0, 9, 14, 8],
-		["Miniakent Spor Salonu · Miniakent Plaza, Kat 1", "Spor Hocası", "Birim Yöneticisi", 2, 1, 11, 14, 1],
-		["Miniakent Spor Salonu · Miniakent Plaza, Kat 1", "Yoga Eğitmeni", "Müdür", 1, 0, 9, 14, 5],
-		["Miniakent Spor Salonu · Miniakent Plaza, Kat 1", "Yoga Eğitmeni", "Birim Yöneticisi", 2, 1, 11, 14, 1],
-		["Miniakent Spor Salonu · Miniakent Plaza, Kat 1", "Pilates Eğitmeni", "Müdür", 1, 0, 9, 14, 5],
-		["Miniakent Spor Salonu · Miniakent Plaza, Kat 1", "Pilates Eğitmeni", "Birim Yöneticisi", 2, 1, 11, 14, 1],
-		["Miniakent Spor Salonu · Miniakent Plaza, Kat 1", "Spor Salonu Resepsiyonisti", "Müdür", 1, 0, 9, 14, 3],
-		["Miniakent Spor Salonu · Miniakent Plaza, Kat 1", "Spor Salonu Resepsiyonisti", "Birim Yöneticisi", 2, 1, 11, 14, 1],
-		["Miniakent Spor Salonu · Miniakent Plaza, Kat 1", "Taekwondocu", "Müdür", 1, 0, 9, 14, 2],
-		["Miniakent Spor Salonu · Miniakent Plaza, Kat 1", "Taekwondocu", "Birim Yöneticisi", 2, 1, 11, 14, 1],
-		["Miniakent Spor Salonu · Miniakent Plaza, Kat 1", "Voleybol Oyuncusu", "Müdür", 1, 0, 9, 14, 2],
-		["Miniakent Spor Salonu · Miniakent Plaza, Kat 1", "Voleybol Oyuncusu", "Birim Yöneticisi", 2, 1, 11, 14, 1],
-		["Miniakent Spor Salonu · Miniakent Plaza, Kat 1", "", "Genel Müdür", 4, 2, 13, 14, 1],
-		["Miniakent Yapı Mühendislik A.Ş. · Miniakent AVM şantiyesi", "Kaba İnşaat", "Müdür", 1, 0, 9, 6, 12],
-		["Miniakent Yapı Mühendislik A.Ş. · Miniakent AVM şantiyesi", "Kaba İnşaat", "Birim Yöneticisi", 2, 1, 11, 6, 1],
-		["Miniakent Yapı Mühendislik A.Ş. · Miniakent AVM şantiyesi", "Tesisat ve Elektrik", "Müdür", 1, 0, 9, 6, 2],
-		["Miniakent Yapı Mühendislik A.Ş. · Miniakent AVM şantiyesi", "Tesisat ve Elektrik", "Birim Yöneticisi", 2, 1, 11, 6, 1],
-		["Miniakent Yapı Mühendislik A.Ş. · Miniakent AVM şantiyesi", "İş Makineleri", "Müdür", 1, 0, 9, 6, 2],
-		["Miniakent Yapı Mühendislik A.Ş. · Miniakent AVM şantiyesi", "İş Makineleri", "Birim Yöneticisi", 2, 1, 11, 6, 1],
-		["Miniakent Yapı Mühendislik A.Ş. · Miniakent AVM şantiyesi", "Mühendislik", "Müdür", 1, 0, 13, 19, 3],
-		["Miniakent Yapı Mühendislik A.Ş. · Miniakent AVM şantiyesi", "Mühendislik", "Birim Yöneticisi", 2, 1, 14, 19, 1],
-		["Miniakent Yapı Mühendislik A.Ş. · Miniakent AVM şantiyesi", "Saha İdaresi", "Müdür", 1, 0, 12, 6, 3],
-		["Miniakent Yapı Mühendislik A.Ş. · Miniakent AVM şantiyesi", "Saha İdaresi", "Birim Yöneticisi", 2, 1, 13, 6, 1],
-		["Miniakent Yapı Mühendislik A.Ş. · Miniakent AVM şantiyesi", "", "Genel Müdür", 4, 2, 15, 6, 1],
-		["Miniakent Ticaret A.Ş. · Miniakent Plaza, Kat 10", "Satış", "Müdür", 1, 0, 10, 3, 7],
-		["Miniakent Ticaret A.Ş. · Miniakent Plaza, Kat 10", "Satış", "Birim Yöneticisi", 2, 1, 11, 3, 1],
-		["Miniakent Ticaret A.Ş. · Miniakent Plaza, Kat 10", "Müşteri Hizmetleri", "Müdür", 1, 0, 9, 3, 4],
-		["Miniakent Ticaret A.Ş. · Miniakent Plaza, Kat 10", "Müşteri Hizmetleri", "Birim Yöneticisi", 2, 1, 11, 3, 1],
-		["Miniakent Ticaret A.Ş. · Miniakent Plaza, Kat 10", "Pazarlama", "Müdür", 1, 0, 10, 17, 2],
-		["Miniakent Ticaret A.Ş. · Miniakent Plaza, Kat 10", "Pazarlama", "Birim Yöneticisi", 2, 1, 11, 17, 1],
-		["Miniakent Ticaret A.Ş. · Miniakent Plaza, Kat 10", "İdari İşler", "Müdür", 1, 0, 12, 12, 5],
-		["Miniakent Ticaret A.Ş. · Miniakent Plaza, Kat 10", "İdari İşler", "Birim Yöneticisi", 2, 1, 13, 12, 1],
-		["Miniakent Ticaret A.Ş. · Miniakent Plaza, Kat 10", "", "Genel Müdür", 4, 2, 14, 3, 1],
-		["Miniakent Telekom · Miniakent Plaza 2, Kat 11", "Çağrı Merkezi Görevlisi", "Müdür", 1, 0, 9, 12, 9],
-		["Miniakent Telekom · Miniakent Plaza 2, Kat 11", "Çağrı Merkezi Görevlisi", "Birim Yöneticisi", 2, 1, 11, 12, 1],
-		["Miniakent Telekom · Miniakent Plaza 2, Kat 11", "Teknik Destek Uzmanı", "Müdür", 1, 0, 10, 18, 7],
-		["Miniakent Telekom · Miniakent Plaza 2, Kat 11", "Teknik Destek Uzmanı", "Birim Yöneticisi", 2, 1, 11, 18, 1],
-		["Miniakent Telekom · Miniakent Plaza 2, Kat 11", "Ağ Uzmanı", "Müdür", 1, 0, 12, 18, 3],
-		["Miniakent Telekom · Miniakent Plaza 2, Kat 11", "Ağ Uzmanı", "Birim Yöneticisi", 2, 1, 13, 18, 1],
-		["Miniakent Telekom · Miniakent Plaza 2, Kat 11", "", "Genel Müdür", 4, 2, 14, 18, 1],
-		["Miniakent Gayrimenkul · Miniakent Plaza 2, Kat 9", "Emlak Danışmanı", "Müdür", 1, 0, 10, 3, 16],
-		["Miniakent Gayrimenkul · Miniakent Plaza 2, Kat 9", "Emlak Danışmanı", "Birim Yöneticisi", 2, 1, 11, 3, 1],
-		["Miniakent Gayrimenkul · Miniakent Plaza 2, Kat 9", "Değerleme Uzmanı", "Müdür", 1, 0, 10, 11, 3],
-		["Miniakent Gayrimenkul · Miniakent Plaza 2, Kat 9", "Değerleme Uzmanı", "Birim Yöneticisi", 2, 1, 11, 11, 1],
-		["Miniakent Gayrimenkul · Miniakent Plaza 2, Kat 9", "", "Genel Müdür", 4, 2, 13, 3, 1],
-		["Miniakent Devlet Hastanesi", "Klinik", "Müdür", 1, 0, 16, 9, 4],
-		["Miniakent Devlet Hastanesi", "Klinik", "Birim Yöneticisi", 2, 1, 17, 9, 1],
-		["Miniakent Devlet Hastanesi", "Cerrahi", "Müdür", 1, 0, 18, 9, 2],
-		["Miniakent Devlet Hastanesi", "Cerrahi", "Birim Yöneticisi", 2, 1, 18, 9, 1],
-		["Miniakent Devlet Hastanesi", "Hemşirelik", "Müdür", 1, 0, 11, 9, 7],
-		["Miniakent Devlet Hastanesi", "Hemşirelik", "Birim Yöneticisi", 2, 1, 12, 9, 1],
-		["Miniakent Devlet Hastanesi", "Acil ve Ambulans", "Müdür", 1, 0, 16, 9, 2],
-		["Miniakent Devlet Hastanesi", "Acil ve Ambulans", "Birim Yöneticisi", 2, 1, 17, 9, 1],
-		["Miniakent Devlet Hastanesi", "Laboratuvar ve Eczane", "Müdür", 1, 0, 14, 9, 1],
-		["Miniakent Devlet Hastanesi", "Laboratuvar ve Eczane", "Birim Yöneticisi", 2, 1, 15, 9, 1],
-		["Miniakent Devlet Hastanesi", "Terapi ve Danışmanlık", "Müdür", 1, 0, 14, 9, 1],
-		["Miniakent Devlet Hastanesi", "Terapi ve Danışmanlık", "Birim Yöneticisi", 2, 1, 15, 9, 1],
-		["Miniakent Devlet Hastanesi", "Hasta Kabul", "Müdür", 1, 0, 9, 12, 1],
-		["Miniakent Devlet Hastanesi", "Hasta Kabul", "Birim Yöneticisi", 2, 1, 11, 12, 1],
-		["Miniakent Devlet Hastanesi", "", "Başhekim", 4, 2, 18, 9, 1],
-		["Miniakent Mühendislik A.Ş. · Miniakent Plaza 2, Kat 10", "İnşaat Mühendisi", "Müdür", 1, 0, 13, 19, 7],
-		["Miniakent Mühendislik A.Ş. · Miniakent Plaza 2, Kat 10", "İnşaat Mühendisi", "Birim Yöneticisi", 2, 1, 14, 19, 1],
-		["Miniakent Mühendislik A.Ş. · Miniakent Plaza 2, Kat 10", "Makine Mühendisi", "Müdür", 1, 0, 13, 19, 7],
-		["Miniakent Mühendislik A.Ş. · Miniakent Plaza 2, Kat 10", "Makine Mühendisi", "Birim Yöneticisi", 2, 1, 14, 19, 1],
-		["Miniakent Mühendislik A.Ş. · Miniakent Plaza 2, Kat 10", "Mühendislik Proje Uzmanı", "Müdür", 1, 0, 10, 19, 5],
-		["Miniakent Mühendislik A.Ş. · Miniakent Plaza 2, Kat 10", "Mühendislik Proje Uzmanı", "Birim Yöneticisi", 2, 1, 11, 19, 1],
-		["Miniakent Mühendislik A.Ş. · Miniakent Plaza 2, Kat 10", "", "Genel Müdür", 4, 2, 15, 19, 1],
-		["Miniakent Müzik Kursu · Miniakent Plaza 3, Kat 2", "Gitar Öğretmeni", "Müdür", 1, 0, 11, 13, 5],
-		["Miniakent Müzik Kursu · Miniakent Plaza 3, Kat 2", "Gitar Öğretmeni", "Birim Yöneticisi", 2, 1, 12, 13, 1],
-		["Miniakent Müzik Kursu · Miniakent Plaza 3, Kat 2", "Müzik Öğretmeni", "Müdür", 1, 0, 11, 13, 5],
-		["Miniakent Müzik Kursu · Miniakent Plaza 3, Kat 2", "Müzik Öğretmeni", "Birim Yöneticisi", 2, 1, 12, 13, 1],
-		["Miniakent Müzik Kursu · Miniakent Plaza 3, Kat 2", "Piyano Öğretmeni", "Müdür", 1, 0, 11, 13, 5],
-		["Miniakent Müzik Kursu · Miniakent Plaza 3, Kat 2", "Piyano Öğretmeni", "Birim Yöneticisi", 2, 1, 12, 13, 1],
-		["Miniakent Müzik Kursu · Miniakent Plaza 3, Kat 2", "Şan Öğretmeni", "Müdür", 1, 0, 11, 13, 3],
-		["Miniakent Müzik Kursu · Miniakent Plaza 3, Kat 2", "Şan Öğretmeni", "Birim Yöneticisi", 2, 1, 12, 13, 1],
-		["Miniakent Müzik Kursu · Miniakent Plaza 3, Kat 2", "", "Genel Müdür", 4, 2, 13, 13, 1],
-		["Miniakent Enerji A.Ş. · Miniakent Plaza, Kat 9", "Elektrik-Elektronik Mühendisi", "Müdür", 1, 0, 13, 19, 14],
-		["Miniakent Enerji A.Ş. · Miniakent Plaza, Kat 9", "Elektrik-Elektronik Mühendisi", "Birim Yöneticisi", 2, 1, 14, 19, 1],
-		["Miniakent Enerji A.Ş. · Miniakent Plaza, Kat 9", "Endüstri Mühendisi", "Müdür", 1, 0, 13, 19, 5],
-		["Miniakent Enerji A.Ş. · Miniakent Plaza, Kat 9", "Endüstri Mühendisi", "Birim Yöneticisi", 2, 1, 14, 19, 1],
-		["Miniakent Enerji A.Ş. · Miniakent Plaza, Kat 9", "", "Genel Müdür", 4, 2, 15, 19, 1],
-		["Miniakent Sigorta A.Ş. · Miniakent Plaza 2, Kat 2", "Sigorta Uzmanı", "Müdür", 1, 0, 10, 11, 8],
-		["Miniakent Sigorta A.Ş. · Miniakent Plaza 2, Kat 2", "Sigorta Uzmanı", "Birim Yöneticisi", 2, 1, 11, 11, 1],
-		["Miniakent Sigorta A.Ş. · Miniakent Plaza 2, Kat 2", "Müşteri Temsilcisi", "Müdür", 1, 0, 9, 3, 6],
-		["Miniakent Sigorta A.Ş. · Miniakent Plaza 2, Kat 2", "Müşteri Temsilcisi", "Birim Yöneticisi", 2, 1, 11, 3, 1],
-		["Miniakent Sigorta A.Ş. · Miniakent Plaza 2, Kat 2", "Hasar Uzmanı", "Müdür", 1, 0, 10, 11, 4],
-		["Miniakent Sigorta A.Ş. · Miniakent Plaza 2, Kat 2", "Hasar Uzmanı", "Birim Yöneticisi", 2, 1, 11, 11, 1],
-		["Miniakent Sigorta A.Ş. · Miniakent Plaza 2, Kat 2", "", "Genel Müdür", 4, 2, 13, 11, 1],
-		["Miniakent Dershanesi · Miniakent Plaza 2, Kat 6", "Öğretmen", "Müdür", 1, 0, 11, 13, 13],
-		["Miniakent Dershanesi · Miniakent Plaza 2, Kat 6", "Öğretmen", "Birim Yöneticisi", 2, 1, 12, 13, 1],
-		["Miniakent Dershanesi · Miniakent Plaza 2, Kat 6", "Eğitim Danışmanı", "Müdür", 1, 0, 11, 13, 2],
-		["Miniakent Dershanesi · Miniakent Plaza 2, Kat 6", "Eğitim Danışmanı", "Birim Yöneticisi", 2, 1, 12, 13, 1],
-		["Miniakent Dershanesi · Miniakent Plaza 2, Kat 6", "Rehber Öğretmen", "Müdür", 1, 0, 11, 13, 2],
-		["Miniakent Dershanesi · Miniakent Plaza 2, Kat 6", "Rehber Öğretmen", "Birim Yöneticisi", 2, 1, 12, 13, 1],
-		["Miniakent Dershanesi · Miniakent Plaza 2, Kat 6", "", "Genel Müdür", 4, 2, 13, 13, 1],
-		["Miniakent Fitness Kulübü · Miniakent Plaza 3, Kat 1", "Fitness Eğitmeni", "Müdür", 1, 0, 9, 14, 8],
-		["Miniakent Fitness Kulübü · Miniakent Plaza 3, Kat 1", "Fitness Eğitmeni", "Birim Yöneticisi", 2, 1, 11, 14, 1],
-		["Miniakent Fitness Kulübü · Miniakent Plaza 3, Kat 1", "Yoga Eğitmeni", "Müdür", 1, 0, 9, 14, 4],
-		["Miniakent Fitness Kulübü · Miniakent Plaza 3, Kat 1", "Yoga Eğitmeni", "Birim Yöneticisi", 2, 1, 11, 14, 1],
-		["Miniakent Fitness Kulübü · Miniakent Plaza 3, Kat 1", "Pilates Eğitmeni", "Müdür", 1, 0, 9, 14, 4],
-		["Miniakent Fitness Kulübü · Miniakent Plaza 3, Kat 1", "Pilates Eğitmeni", "Birim Yöneticisi", 2, 1, 11, 14, 1],
-		["Miniakent Fitness Kulübü · Miniakent Plaza 3, Kat 1", "Spor Salonu Resepsiyonisti", "Müdür", 1, 0, 9, 14, 2],
-		["Miniakent Fitness Kulübü · Miniakent Plaza 3, Kat 1", "Spor Salonu Resepsiyonisti", "Birim Yöneticisi", 2, 1, 11, 14, 1],
-		["Miniakent Fitness Kulübü · Miniakent Plaza 3, Kat 1", "", "Genel Müdür", 4, 2, 13, 14, 1],
-		["Miniakent Turizm · Miniakent Plaza 2, Kat 7", "Tur Rehberi", "Müdür", 1, 0, 9, 2, 7],
-		["Miniakent Turizm · Miniakent Plaza 2, Kat 7", "Tur Rehberi", "Birim Yöneticisi", 2, 1, 11, 2, 1],
-		["Miniakent Turizm · Miniakent Plaza 2, Kat 7", "Seyahat Danışmanı", "Müdür", 1, 0, 9, 2, 6],
-		["Miniakent Turizm · Miniakent Plaza 2, Kat 7", "Seyahat Danışmanı", "Birim Yöneticisi", 2, 1, 11, 2, 1],
-		["Miniakent Turizm · Miniakent Plaza 2, Kat 7", "Rezervasyon Uzmanı", "Müdür", 1, 0, 9, 2, 4],
-		["Miniakent Turizm · Miniakent Plaza 2, Kat 7", "Rezervasyon Uzmanı", "Birim Yöneticisi", 2, 1, 11, 2, 1],
-		["Miniakent Turizm · Miniakent Plaza 2, Kat 7", "", "Genel Müdür", 4, 2, 13, 2, 1],
-		["Miniakent Dil Okulu · Miniakent Plaza 4, Kat 1", "İngilizce Öğretmeni", "Müdür", 1, 0, 11, 13, 9],
-		["Miniakent Dil Okulu · Miniakent Plaza 4, Kat 1", "İngilizce Öğretmeni", "Birim Yöneticisi", 2, 1, 12, 13, 1],
-		["Miniakent Dil Okulu · Miniakent Plaza 4, Kat 1", "Almanca Öğretmeni", "Müdür", 1, 0, 11, 13, 4],
-		["Miniakent Dil Okulu · Miniakent Plaza 4, Kat 1", "Almanca Öğretmeni", "Birim Yöneticisi", 2, 1, 12, 13, 1],
-		["Miniakent Dil Okulu · Miniakent Plaza 4, Kat 1", "Çevirmen", "Müdür", 1, 0, 10, 16, 2],
-		["Miniakent Dil Okulu · Miniakent Plaza 4, Kat 1", "Çevirmen", "Birim Yöneticisi", 2, 1, 11, 16, 1],
-		["Miniakent Dil Okulu · Miniakent Plaza 4, Kat 1", "", "Genel Müdür", 4, 2, 13, 13, 1],
-		["Miniakent Koleji", "Temel Dersler", "Müdür", 1, 0, 11, 13, 8],
-		["Miniakent Koleji", "Temel Dersler", "Birim Yöneticisi", 2, 1, 12, 13, 1],
-		["Miniakent Koleji", "Okul Öncesi", "Müdür", 1, 0, 11, 13, 1],
-		["Miniakent Koleji", "Okul Öncesi", "Birim Yöneticisi", 2, 1, 12, 13, 1],
-		["Miniakent Koleji", "Sanat, Müzik ve Spor", "Müdür", 1, 0, 11, 13, 2],
-		["Miniakent Koleji", "Sanat, Müzik ve Spor", "Birim Yöneticisi", 2, 1, 12, 13, 1],
-		["Miniakent Koleji", "Rehberlik", "Müdür", 1, 0, 11, 13, 1],
-		["Miniakent Koleji", "Rehberlik", "Birim Yöneticisi", 2, 1, 12, 13, 1],
-		["Miniakent Koleji", "Destek Hizmetleri", "Müdür", 1, 0, 9, 0, 2],
-		["Miniakent Koleji", "Destek Hizmetleri", "Birim Yöneticisi", 2, 1, 11, 0, 1],
-		["Miniakent Koleji", "", "Genel Müdür", 4, 2, 13, 13, 1],
-		["Miniakent Muhasebe · Miniakent Plaza, Kat 4", "Muhasebeci", "Müdür", 1, 0, 10, 11, 10],
-		["Miniakent Muhasebe · Miniakent Plaza, Kat 4", "Muhasebeci", "Birim Yöneticisi", 2, 1, 11, 11, 1],
-		["Miniakent Muhasebe · Miniakent Plaza, Kat 4", "Mali Müşavir", "Müdür", 1, 0, 14, 11, 2],
-		["Miniakent Muhasebe · Miniakent Plaza, Kat 4", "Mali Müşavir", "Birim Yöneticisi", 2, 1, 15, 11, 1],
-		["Miniakent Muhasebe · Miniakent Plaza, Kat 4", "Finans Uzmanı", "Müdür", 1, 0, 12, 11, 2],
-		["Miniakent Muhasebe · Miniakent Plaza, Kat 4", "Finans Uzmanı", "Birim Yöneticisi", 2, 1, 13, 11, 1],
-		["Miniakent Muhasebe · Miniakent Plaza, Kat 4", "", "Genel Müdür", 4, 2, 16, 11, 1],
-		["Miniakent Medya Yapım · Miniakent Plaza 2, Kat 4", "Kurgucu", "Müdür", 1, 0, 11, 16, 5],
-		["Miniakent Medya Yapım · Miniakent Plaza 2, Kat 4", "Kurgucu", "Birim Yöneticisi", 2, 1, 12, 16, 1],
-		["Miniakent Medya Yapım · Miniakent Plaza 2, Kat 4", "Kameraman", "Müdür", 1, 0, 9, 16, 5],
-		["Miniakent Medya Yapım · Miniakent Plaza 2, Kat 4", "Kameraman", "Birim Yöneticisi", 2, 1, 11, 16, 1],
-		["Miniakent Medya Yapım · Miniakent Plaza 2, Kat 4", "Müzisyen", "Müdür", 1, 0, 9, 15, 2],
-		["Miniakent Medya Yapım · Miniakent Plaza 2, Kat 4", "Müzisyen", "Birim Yöneticisi", 2, 1, 11, 15, 1],
-		["Miniakent Medya Yapım · Miniakent Plaza 2, Kat 4", "", "Genel Müdür", 4, 2, 13, 16, 1],
-		["Miniakent Güzellik Merkezi · Miniakent Plaza 4, Kat 8", "Kuaför", "Müdür", 1, 0, 9, 20, 5],
-		["Miniakent Güzellik Merkezi · Miniakent Plaza 4, Kat 8", "Kuaför", "Birim Yöneticisi", 2, 1, 11, 20, 1],
-		["Miniakent Güzellik Merkezi · Miniakent Plaza 4, Kat 8", "Güzellik Uzmanı", "Müdür", 1, 0, 9, 20, 4],
-		["Miniakent Güzellik Merkezi · Miniakent Plaza 4, Kat 8", "Güzellik Uzmanı", "Birim Yöneticisi", 2, 1, 11, 20, 1],
-		["Miniakent Güzellik Merkezi · Miniakent Plaza 4, Kat 8", "Makyöz", "Müdür", 1, 0, 9, 20, 3],
-		["Miniakent Güzellik Merkezi · Miniakent Plaza 4, Kat 8", "Makyöz", "Birim Yöneticisi", 2, 1, 11, 20, 1],
-		["Miniakent Güzellik Merkezi · Miniakent Plaza 4, Kat 8", "", "Genel Müdür", 4, 2, 13, 20, 1],
-		["Miniakent TV · Miniakent Plaza 3, Kat 7", "Kameraman", "Müdür", 1, 0, 9, 16, 6],
-		["Miniakent TV · Miniakent Plaza 3, Kat 7", "Kameraman", "Birim Yöneticisi", 2, 1, 11, 16, 1],
-		["Miniakent TV · Miniakent Plaza 3, Kat 7", "Ses Teknisyeni", "Müdür", 1, 0, 9, 16, 4],
-		["Miniakent TV · Miniakent Plaza 3, Kat 7", "Ses Teknisyeni", "Birim Yöneticisi", 2, 1, 11, 16, 1],
-		["Miniakent TV · Miniakent Plaza 3, Kat 7", "Spiker", "Müdür", 1, 0, 11, 16, 2],
-		["Miniakent TV · Miniakent Plaza 3, Kat 7", "Spiker", "Birim Yöneticisi", 2, 1, 12, 16, 1],
-		["Miniakent TV · Miniakent Plaza 3, Kat 7", "", "Genel Müdür", 4, 2, 13, 16, 1],
-		["Miniakent Ar-Ge Merkezi · Miniakent Plaza, Kat 12", "Araştırmacı", "Müdür", 1, 0, 12, 19, 4],
-		["Miniakent Ar-Ge Merkezi · Miniakent Plaza, Kat 12", "Araştırmacı", "Birim Yöneticisi", 2, 1, 13, 19, 1],
-		["Miniakent Ar-Ge Merkezi · Miniakent Plaza, Kat 12", "Laboratuvar Teknisyeni", "Müdür", 1, 0, 9, 19, 4],
-		["Miniakent Ar-Ge Merkezi · Miniakent Plaza, Kat 12", "Laboratuvar Teknisyeni", "Birim Yöneticisi", 2, 1, 11, 19, 1],
-		["Miniakent Ar-Ge Merkezi · Miniakent Plaza, Kat 12", "Veri Bilimci", "Müdür", 1, 0, 14, 18, 1],
-		["Miniakent Ar-Ge Merkezi · Miniakent Plaza, Kat 12", "Veri Bilimci", "Birim Yöneticisi", 2, 1, 15, 18, 1],
-		["Miniakent Ar-Ge Merkezi · Miniakent Plaza, Kat 12", "Ormancı", "Müdür", 1, 0, 9, 7, 1],
-		["Miniakent Ar-Ge Merkezi · Miniakent Plaza, Kat 12", "Ormancı", "Birim Yöneticisi", 2, 1, 11, 7, 1],
-		["Miniakent Ar-Ge Merkezi · Miniakent Plaza, Kat 12", "", "Genel Müdür", 4, 2, 16, 19, 1],
-		["Miniakent Diş Kliniği · Miniakent Plaza 4, Kat 6", "Diş Hekimi", "Müdür", 1, 0, 15, 9, 4],
-		["Miniakent Diş Kliniği · Miniakent Plaza 4, Kat 6", "Diş Hekimi", "Birim Yöneticisi", 2, 1, 16, 9, 1],
-		["Miniakent Diş Kliniği · Miniakent Plaza 4, Kat 6", "Klinik Asistanı", "Müdür", 1, 0, 9, 9, 4],
-		["Miniakent Diş Kliniği · Miniakent Plaza 4, Kat 6", "Klinik Asistanı", "Birim Yöneticisi", 2, 1, 11, 9, 1],
-		["Miniakent Diş Kliniği · Miniakent Plaza 4, Kat 6", "Diş Teknisyeni", "Müdür", 1, 0, 9, 9, 3],
-		["Miniakent Diş Kliniği · Miniakent Plaza 4, Kat 6", "Diş Teknisyeni", "Birim Yöneticisi", 2, 1, 11, 9, 1],
-		["Miniakent Diş Kliniği · Miniakent Plaza 4, Kat 6", "", "Genel Müdür", 4, 2, 17, 9, 1],
-		["Miniakent Tasarım Stüdyosu · Miniakent Plaza, Kat 8", "Grafik Tasarımcı", "Müdür", 1, 0, 12, 17, 3],
-		["Miniakent Tasarım Stüdyosu · Miniakent Plaza, Kat 8", "Grafik Tasarımcı", "Birim Yöneticisi", 2, 1, 13, 17, 1],
-		["Miniakent Tasarım Stüdyosu · Miniakent Plaza, Kat 8", "Reklamcı", "Müdür", 1, 0, 10, 17, 2],
-		["Miniakent Tasarım Stüdyosu · Miniakent Plaza, Kat 8", "Reklamcı", "Birim Yöneticisi", 2, 1, 11, 17, 1],
-		["Miniakent Tasarım Stüdyosu · Miniakent Plaza, Kat 8", "İçerik Yazarı", "Müdür", 1, 0, 10, 16, 2],
-		["Miniakent Tasarım Stüdyosu · Miniakent Plaza, Kat 8", "İçerik Yazarı", "Birim Yöneticisi", 2, 1, 11, 16, 1],
-		["Miniakent Tasarım Stüdyosu · Miniakent Plaza, Kat 8", "Sosyal Medya Uzmanı", "Müdür", 1, 0, 10, 17, 2],
-		["Miniakent Tasarım Stüdyosu · Miniakent Plaza, Kat 8", "Sosyal Medya Uzmanı", "Birim Yöneticisi", 2, 1, 11, 17, 1],
-		["Miniakent Tasarım Stüdyosu · Miniakent Plaza, Kat 8", "Moda Tasarımcısı", "Müdür", 1, 0, 12, 20, 1],
-		["Miniakent Tasarım Stüdyosu · Miniakent Plaza, Kat 8", "Moda Tasarımcısı", "Birim Yöneticisi", 2, 1, 13, 20, 1],
-		["Miniakent Tasarım Stüdyosu · Miniakent Plaza, Kat 8", "", "Genel Müdür", 4, 2, 14, 17, 1],
-		["Miniakent Yayınevi · Miniakent Plaza, Kat 11", "Editör", "Müdür", 1, 0, 11, 16, 3],
-		["Miniakent Yayınevi · Miniakent Plaza, Kat 11", "Editör", "Birim Yöneticisi", 2, 1, 12, 16, 1],
-		["Miniakent Yayınevi · Miniakent Plaza, Kat 11", "Çevirmen", "Müdür", 1, 0, 10, 16, 3],
-		["Miniakent Yayınevi · Miniakent Plaza, Kat 11", "Çevirmen", "Birim Yöneticisi", 2, 1, 11, 16, 1],
-		["Miniakent Yayınevi · Miniakent Plaza, Kat 11", "Redaktör", "Müdür", 1, 0, 10, 16, 3],
-		["Miniakent Yayınevi · Miniakent Plaza, Kat 11", "Redaktör", "Birim Yöneticisi", 2, 1, 11, 16, 1],
-		["Miniakent Yayınevi · Miniakent Plaza, Kat 11", "", "Genel Müdür", 4, 2, 13, 16, 1],
-		["Miniakent Mali Müşavirlik · Miniakent Plaza 4, Kat 3", "Muhasebeci", "Müdür", 1, 0, 10, 11, 8],
-		["Miniakent Mali Müşavirlik · Miniakent Plaza 4, Kat 3", "Muhasebeci", "Birim Yöneticisi", 2, 1, 11, 11, 1],
-		["Miniakent Mali Müşavirlik · Miniakent Plaza 4, Kat 3", "Mali Müşavir", "Müdür", 1, 0, 14, 11, 2],
-		["Miniakent Mali Müşavirlik · Miniakent Plaza 4, Kat 3", "Mali Müşavir", "Birim Yöneticisi", 2, 1, 15, 11, 1],
-		["Miniakent Mali Müşavirlik · Miniakent Plaza 4, Kat 3", "", "Genel Müdür", 4, 2, 16, 11, 1],
-		["Merkez İstasyonu", "Tren İşletmesi", "Müdür", 1, 0, 9, 4, 4],
-		["Merkez İstasyonu", "Tren İşletmesi", "Birim Yöneticisi", 2, 1, 11, 4, 1],
-		["Merkez İstasyonu", "Yolcu Hizmetleri", "Müdür", 1, 0, 9, 4, 5],
-		["Merkez İstasyonu", "Yolcu Hizmetleri", "Birim Yöneticisi", 2, 1, 11, 4, 1],
-		["Merkez İstasyonu", "Temizlik, Güvenlik ve Muhasebe", "Müdür", 1, 0, 10, 0, 2],
-		["Merkez İstasyonu", "Temizlik, Güvenlik ve Muhasebe", "Birim Yöneticisi", 2, 1, 11, 0, 1],
-		["Merkez İstasyonu", "", "Genel Müdür", 4, 2, 13, 4, 1],
-		["Miniakent E-Ticaret A.Ş. · Miniakent Plaza 2, Kat 8", "Müşteri Hizmetleri Uzmanı", "Müdür", 1, 0, 9, 3, 5],
-		["Miniakent E-Ticaret A.Ş. · Miniakent Plaza 2, Kat 8", "Müşteri Hizmetleri Uzmanı", "Birim Yöneticisi", 2, 1, 11, 3, 1],
-		["Miniakent E-Ticaret A.Ş. · Miniakent Plaza 2, Kat 8", "E-Ticaret Uzmanı", "Müdür", 1, 0, 10, 3, 3],
-		["Miniakent E-Ticaret A.Ş. · Miniakent Plaza 2, Kat 8", "E-Ticaret Uzmanı", "Birim Yöneticisi", 2, 1, 11, 3, 1],
-		["Miniakent E-Ticaret A.Ş. · Miniakent Plaza 2, Kat 8", "Ürün Fotoğrafçısı", "Müdür", 1, 0, 9, 17, 2],
-		["Miniakent E-Ticaret A.Ş. · Miniakent Plaza 2, Kat 8", "Ürün Fotoğrafçısı", "Birim Yöneticisi", 2, 1, 11, 17, 1],
-		["Miniakent E-Ticaret A.Ş. · Miniakent Plaza 2, Kat 8", "", "Genel Müdür", 4, 2, 13, 3, 1],
-		["Miniakent Emniyet Müdürlüğü", "Asayiş", "Komiser Yardımcısı", 1, 0, 12, 8, 7],
-		["Miniakent Emniyet Müdürlüğü", "Asayiş", "Şube Müdürü", 2, 1, 13, 8, 1],
-		["Miniakent Emniyet Müdürlüğü", "Trafik", "Komiser Yardımcısı", 1, 0, 12, 8, 2],
-		["Miniakent Emniyet Müdürlüğü", "Trafik", "Şube Müdürü", 2, 1, 13, 8, 1],
-		["Miniakent Emniyet Müdürlüğü", "", "Emniyet Müdürü", 4, 2, 14, 8, 1],
-		["Miniakent Alfa Yazılım A.Ş. · Miniakent Plaza, Kat 7", "Yazılımcı", "Müdür", 1, 0, 13, 18, 6],
-		["Miniakent Alfa Yazılım A.Ş. · Miniakent Plaza, Kat 7", "Yazılımcı", "Birim Yöneticisi", 2, 1, 14, 18, 1],
-		["Miniakent Alfa Yazılım A.Ş. · Miniakent Plaza, Kat 7", "Yazılım Test Uzmanı", "Müdür", 1, 0, 12, 18, 2],
-		["Miniakent Alfa Yazılım A.Ş. · Miniakent Plaza, Kat 7", "Yazılım Test Uzmanı", "Birim Yöneticisi", 2, 1, 13, 18, 1],
-		["Miniakent Alfa Yazılım A.Ş. · Miniakent Plaza, Kat 7", "Siber Güvenlik Uzmanı", "Müdür", 1, 0, 14, 18, 1],
-		["Miniakent Alfa Yazılım A.Ş. · Miniakent Plaza, Kat 7", "Siber Güvenlik Uzmanı", "Birim Yöneticisi", 2, 1, 15, 18, 1],
-		["Miniakent Alfa Yazılım A.Ş. · Miniakent Plaza, Kat 7", "", "Genel Müdür", 4, 2, 16, 18, 1],
-		["Miniakent Hukuk Bürosu · Miniakent Plaza, Kat 6", "", "Müdür", 1, 0, 15, 10, 8],
-		["Miniakent Hukuk Bürosu · Miniakent Plaza, Kat 6", "", "Genel Müdür", 4, 1, 16, 10, 1],
-		["Miniakent Adliyesi", "", "Müdür", 1, 0, 9, 10, 6],
-		["Miniakent Adliyesi", "", "Adalet Komisyonu Başkanı", 4, 1, 17, 10, 1],
-		["Miniakent Oyun Stüdyosu · Miniakent Plaza 2, Kat 5", "", "Müdür", 1, 0, 13, 18, 8],
-		["Miniakent Oyun Stüdyosu · Miniakent Plaza 2, Kat 5", "", "Genel Müdür", 4, 1, 14, 18, 1],
-		["Miniakent Bilişim Akademisi · Miniakent Plaza 4, Kat 9", "", "Müdür", 1, 0, 11, 13, 8],
-		["Miniakent Bilişim Akademisi · Miniakent Plaza 4, Kat 9", "", "Genel Müdür", 4, 1, 12, 13, 1],
-		["Miniakent Fotoğraf Stüdyosu · Miniakent Plaza 3, Kat 9", "", "Müdür", 1, 0, 9, 16, 8],
-		["Miniakent Fotoğraf Stüdyosu · Miniakent Plaza 3, Kat 9", "", "Genel Müdür", 4, 1, 11, 16, 1],
-		["Miniakent Reklam Ajansı · Miniakent Plaza 4, Kat 2", "", "Müdür", 1, 0, 12, 17, 7],
-		["Miniakent Reklam Ajansı · Miniakent Plaza 4, Kat 2", "", "Genel Müdür", 4, 1, 13, 17, 1],
-		["Miniakent Çeviri Bürosu · Miniakent Plaza 3, Kat 12", "", "Müdür", 1, 0, 10, 16, 7],
-		["Miniakent Çeviri Bürosu · Miniakent Plaza 3, Kat 12", "", "Genel Müdür", 4, 1, 11, 16, 1],
-		["Miniakent Ton Balığı Fabrikası · Balıkçı Koyu", "", "Vardiya Amiri", 1, 0, 9, 5, 7],
-		["Miniakent Ton Balığı Fabrikası · Balıkçı Koyu", "", "Genel Müdür", 4, 1, 11, 5, 1],
-		["Miniakent Gıda Ürünleri Fabrikası · Balıkçı Koyu", "", "Vardiya Amiri", 1, 0, 9, 5, 7],
-		["Miniakent Gıda Ürünleri Fabrikası · Balıkçı Koyu", "", "Genel Müdür", 4, 1, 11, 5, 1],
-		["Miniakent Fabrikası 3 · Sanayi Bölgesi", "", "Vardiya Amiri", 1, 0, 10, 5, 7],
-		["Miniakent Fabrikası 3 · Sanayi Bölgesi", "", "Genel Müdür", 4, 1, 11, 5, 1],
-		["Miniakent Radyo · Miniakent Plaza 3, Kat 8", "", "Müdür", 1, 0, 11, 16, 7],
-		["Miniakent Radyo · Miniakent Plaza 3, Kat 8", "", "Genel Müdür", 4, 1, 12, 16, 1],
-		["Miniakent Fabrikası 4 · Sanayi Bölgesi", "", "Vardiya Amiri", 1, 0, 10, 5, 7],
-		["Miniakent Fabrikası 4 · Sanayi Bölgesi", "", "Genel Müdür", 4, 1, 11, 5, 1],
-		["Miniakent Plaza", "", "Müdür", 1, 0, 9, 0, 6],
-		["Miniakent Plaza", "", "Genel Müdür", 4, 1, 11, 0, 1],
-		["Miniakent Gazetesi · Miniakent Plaza 3, Kat 6", "", "Müdür", 1, 0, 12, 16, 6],
-		["Miniakent Gazetesi · Miniakent Plaza 3, Kat 6", "", "Genel Müdür", 4, 1, 13, 16, 1],
-		["Miniakent Lojistik A.Ş. · Miniakent Plaza 2, Kat 3", "", "Müdür", 1, 0, 10, 4, 6],
-		["Miniakent Lojistik A.Ş. · Miniakent Plaza 2, Kat 3", "", "Genel Müdür", 4, 1, 11, 4, 1],
-		["Miniakent Beta Yazılım A.Ş. · Miniakent Plaza 3, Kat 5", "", "Müdür", 1, 0, 13, 18, 6],
-		["Miniakent Beta Yazılım A.Ş. · Miniakent Plaza 3, Kat 5", "", "Genel Müdür", 4, 1, 14, 18, 1],
-		["Miniakent Sanat Atölyesi · Miniakent Plaza 3, Kat 10", "", "Müdür", 1, 0, 9, 15, 6],
-		["Miniakent Sanat Atölyesi · Miniakent Plaza 3, Kat 10", "", "Genel Müdür", 4, 1, 11, 15, 1],
-		["Miniakent Avukatlık Bürosu · Miniakent Plaza 3, Kat 4", "", "Müdür", 1, 0, 15, 10, 6],
-		["Miniakent Avukatlık Bürosu · Miniakent Plaza 3, Kat 4", "", "Genel Müdür", 4, 1, 16, 10, 1],
-		["Miniakent Veteriner Kliniği", "", "Müdür", 1, 0, 14, 7, 5],
-		["Miniakent Veteriner Kliniği", "", "Genel Müdür", 4, 1, 15, 7, 1],
-		["Miniakent Organizasyon · Miniakent Plaza 4, Kat 7", "", "Müdür", 1, 0, 10, 17, 4],
-		["Miniakent Organizasyon · Miniakent Plaza 4, Kat 7", "", "Genel Müdür", 4, 1, 11, 17, 1],
-		["Miniakent Postanesi", "", "Müdür", 1, 0, 9, 4, 4],
-		["Miniakent Postanesi", "", "Genel Müdür", 4, 1, 11, 4, 1],
-		["Miniakent Gama Yazılım A.Ş. · Miniakent Plaza 4, Kat 4", "", "Müdür", 1, 0, 14, 18, 4],
-		["Miniakent Gama Yazılım A.Ş. · Miniakent Plaza 4, Kat 4", "", "Genel Müdür", 4, 1, 15, 18, 1],
-		["Miniakent Gösteri Sanatları Merkezi", "", "Müdür", 1, 0, 9, 15, 4],
-		["Miniakent Gösteri Sanatları Merkezi", "", "Genel Müdür", 4, 1, 11, 15, 1],
-		["Balıkçılar Kooperatifi · Balıkçı Koyu", "", "Müdür", 1, 0, 9, 7, 4],
-		["Balıkçılar Kooperatifi · Balıkçı Koyu", "", "Genel Müdür", 4, 1, 11, 7, 1],
-		["Miniakent Veri Analitiği A.Ş. · Miniakent Plaza 4, Kat 11", "", "Müdür", 1, 0, 14, 18, 4],
-		["Miniakent Veri Analitiği A.Ş. · Miniakent Plaza 4, Kat 11", "", "Genel Müdür", 4, 1, 15, 18, 1],
-		["Miniakent Plajı", "", "Müdür", 1, 0, 9, 8, 3],
-		["Miniakent Plajı", "", "Genel Müdür", 4, 1, 11, 8, 1],
-		["Miniakent Danışmanlık · Miniakent Plaza 2, Kat 12", "", "Müdür", 1, 0, 14, 12, 3],
-		["Miniakent Danışmanlık · Miniakent Plaza 2, Kat 12", "", "Genel Müdür", 4, 1, 15, 12, 1],
-		["Miniakent Yatırım Danışmanlığı · Miniakent Plaza 4, Kat 10", "", "Müdür", 1, 0, 14, 11, 3],
-		["Miniakent Yatırım Danışmanlığı · Miniakent Plaza 4, Kat 10", "", "Genel Müdür", 4, 1, 15, 11, 1],
-		["Miniakent Moda Evi · Miniakent Plaza 3, Kat 11", "", "Müdür", 1, 0, 12, 20, 3],
-		["Miniakent Moda Evi · Miniakent Plaza 3, Kat 11", "", "Genel Müdür", 4, 1, 13, 20, 1],
-		["Miniakent Dans Kursu · Miniakent Plaza 3, Kat 3", "", "Müdür", 1, 0, 11, 15, 3],
-		["Miniakent Dans Kursu · Miniakent Plaza 3, Kat 3", "", "Genel Müdür", 4, 1, 12, 15, 1],
-		["Miniakent Holding · Miniakent Plaza 4, Kat 12", "", "Müdür", 1, 0, 14, 12, 3],
-		["Miniakent Holding · Miniakent Plaza 4, Kat 12", "", "Genel Müdür", 4, 1, 15, 12, 1],
-		["Miniakent İnsan Kaynakları · Miniakent Plaza 4, Kat 5", "", "Müdür", 1, 0, 10, 12, 1],
-		["Miniakent Market", "", "Müdür", 1, 0, 10, 3, 1],
-		["Miniakent Kafe", "", "Müdür", 1, 0, 9, 1, 1],
-		["Miniakent Kamu Kafe", "", "Müdür", 1, 0, 9, 1, 1],
-	], GOREV_SURE = 5184000000;
-	function koltukBul(key, n) {
-		const [x, j] = key.slice(1).split("_").map(Number), y = YONETIM[x], t = AY0 + n * GUN;
-		if (n < ILAN2 || !y || !(j < y[7])) return null;
-		return { key, i: key, yer: y[0], br: y[1], m: y[2], rb: y[3], gerek: y[4], g: y[5], al: y[6], t, s: t + GUN };
-	}
-	const yonetti = (r, alan, basamak) => !!r && [r, ...Object.values(r.e || {})].some((x) => x.rb === basamak && x.a === alan);
-	// müdürlük Usta ister; üstü Efsane ve bir alt basamağı aynı alanda yapmış olmayı
-	const koltukUygun = (alan, gerek, alanGun, r) => gerek === 0 ? seviye(alanGun) >= 2 : seviye(alanGun) >= 3 && yonetti(r, alan, gerek);
-	function koltuklar(n, is, uzm) {   // n. günün boş ve açık yönetici koltukları
-		const grup = {}, t = AY0 + n * GUN, o = [], dolu = new Set(Object.values(is).filter((r) => r && r.sb && r.bit > t).map((r) => r.sb));
-		YONETIM.forEach((y, x) => { const gk = y[6] + "|" + y[3] + "|" + y[4]; for (let j = 0; j < y[7]; j++) (grup[gk] = grup[gk] || []).push("y" + x + "_" + j); });
-		for (const [gk, l] of Object.entries(grup)) {
-			const [a, , g] = gk.split("|").map(Number);
-			const uygun = Object.entries(uzm).filter(([k, u]) => u && u["a" + a] && koltukUygun(a, g, Object.keys(u["a" + a]).length, is[k])).length;
-			if (uygun >= 3) for (const key of karistir(l, "koltuk|" + gk).slice(0, Math.floor(uygun / 3))) if (!dolu.has(key)) o.push(koltukBul(key, n));
-		}
-		return o;
-	}
-	const isBilgi = (r) => !r ? null : r.rb ? [r.g, r.a] : M[r.m] || null;   // [maaş grubu, alan]
-	const ilanBul = (n, key) => key[0] === "y" ? koltukBul(key, n) : key[0] === "i" ? ilanlar2(n)[+key.slice(1)] || null : null;
-	const ilanAd = (il) => il.m + (il.br ? " · " + il.br : "");
-	const ilBedel = (il) => il.rb ? Math.floor(UCRET[il.g] * 0.6 + 0.5) * 10 : ilanBedel(il.m);
-	function gorevBitti(r, simdi) {   // görev süresi biten yönetici önceki mesleğine döner (d: iş kilidi sayılmaz)
-		const son = r && r.bit && simdi >= r.bit && Object.values(r.e || {}).filter((x) => !x.rb).sort((a, b) => b.b - a.b)[0];
-		return son ? Object.assign(isYaz(r, r.n, { m: son.m, i: -1, yer: son.y || "" }, r.bit), { d: 1 }) : null;
-	}
-	function ilanDurum(n, il, gunB, simdi) {
-		const kisi = [];
-		let hemen = "";
-		for (const [k, t] of Object.entries((gunB || {})[il.key] || {})) {
-			if (k === "!al") hemen = (t && t.k) || "";
-			else if (t >= il.t && t < il.s) kisi.push(k);
-		}
-		kisi.sort();
-		const tohum = n + "|" + il.i, r = rastgele("bot|" + tohum), kadro = il.rb ? 1 : 2, hedef = 1 + Math.floor(r() * 2 * kadro), havuz = kisi.slice();
-		let sayi = kisi.length;
-		if (kisi.length <= kadro) for (let j = 0; j < hedef - kisi.length; j++) {
-			havuz.push("#" + j);
-			if (simdi >= il.t + r() * GUN) sayi++;
-		}
-		const kazanan = simdi >= il.s ? karistir(havuz, "kura2|" + tohum).slice(0, hemen ? 1 : kadro).filter((k) => k[0] !== "#") : [];
-		return { kisi, hemen, sayi, kazanan };
-	}
-	function ilanBasvurulari(k, basvuru) {   // başvuru sırasıyla [{n, il, at}]
-		const o = [];
-		for (const [gn, gunB] of Object.entries(basvuru || {})) {
-			const n = +gn.slice(1);
-			if (n >= ILAN2) for (const [ii, kl] of Object.entries(gunB || {})) {
-				const t = kl && kl[k], il = t && ilanBul(n, ii);
-				if (il && t >= il.t && t < il.s) o.push({ n, il, at: t });
-			}
-		}
-		return o.sort((a, b) => a.at - b.at);
-	}
-	const ilanKazanilan = (k, basvuru, simdi) => ilanBasvurulari(k, basvuru)
-		.filter((x) => simdi >= x.il.s && ilanDurum(x.n, x.il, basvuru["g" + x.n], simdi).kazanan.includes(k))
-		.sort((a, b) => a.il.s - b.il.s || (a.il.key < b.il.key ? -1 : 1));
-	function isYaz(eski, n, il, b) {   // önceki işler e içinde kalır (eski ayların maaşı değişmesin)
-		const o = { m: il.m, b: Math.floor(b), n, y: il.yer }, x = {};
-		if (il.rb) Object.assign(o, { rb: il.rb, g: il.g, a: il.al, br: il.br, sb: il.key, bit: o.b + GOREV_SURE });
-		else o.i = il.i;
-		if (eski) {
-			for (const a of ["m", "b", "y", "rb", "g", "a"]) if (eski[a] !== undefined) x[a] = eski[a];
-			o.e = Object.assign({}, eski.e, { ["b" + eski.b]: x });
-		}
-		return o;
-	}
-	function gider2(n, gunB, g) {
-		for (const [ii, kl] of Object.entries(gunB || {})) {
-			const il = ilanBul(n, ii);
-			if (il) for (const [k, t] of Object.entries(kl || {}))
-				if (k !== "!al" && t >= il.t && t < il.s) g[k] = (g[k] || 0) + ilBedel(il);
-		}
-	}
-	// kişi başına harcama: başvuru bedelleri (IADESIZ gününden önce kaybedilen iade) + kurs kayıtları (iptal iadesi eksi)
+	// kişi başına harcama: süren ya da kazanılan başvurunun bedeli (kaybedilen iade) + kurs kayıtları (iptal iadesi eksi)
 	function giderler(basvuru, gider, simdiN) {
 		const g = {};
 		for (const [gn, gunB] of Object.entries(basvuru || {})) {
 			const n = +String(gn).slice(1);
 			if (!(n >= ILK) || n > simdiN) continue;
-			if (n >= ILAN2) { gider2(n, gunB, g); continue; }
 			const s = kura(n, gunB);
 			for (const [k, b] of Object.entries(s.kisi))
-				if (n >= IADESIZ || n === simdiN || s.ilan[b.i].kazanan.has(k)) g[k] = (g[k] || 0) + BEDEL;
+				if (n === simdiN || s.ilan[b.i].kazanan.has(k)) g[k] = (g[k] || 0) + BEDEL;
 		}
 		for (const [k, l] of Object.entries(gider || {}))
 			for (const x of Object.values(l || {})) g[k] = (g[k] || 0) + (Number(x && x.n) || 0);
@@ -2420,57 +1803,92 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 	const seviye = (gun) => { let s = 0; for (let i = 1; i < 4; i++) if (gun >= SEVIYE[i][1]) s = i; return s; };
 	// PANEL (kullanıcı, 2026-11-21: "kararları sonra verip ekleyelim, 802'de hayata geçir"): oyun ile oyuncunun konuştuğu yer.
 	// Oyuncu bir görev ve nasıl yapacağını seçer, GERÇEK süreli sayaç başlar (sunucu saati), bitince sonuç gerekçesiyle gelir.
-	// Sonuçlar patronun beğenisini (0–100) değiştirir; bütün patronlar oyunun kendisi. Şeflik 29 Aralık'ta kalktı: yöneticilik YONETIM.
-	// Panel görevleri, üç seçenekli risk (kararlar 4 ve 12 Aralık 2026). oyun_kurallari.gd OLAY/RISK ile AYNI: biri değişirse öteki de.
-	// Olay: [kimlik, alan (−1 hepsi), başlık, metin, süre (dk, gerçek), düşük, orta, yüksek riskli seçenek]
-	const OLAY = [
-		["o1", -1, "Tatile çıkan arkadaş", "Bir iş arkadaşınız tatile çıktı. Yönetim işlerini kimin yapacağını soruyor.", 60, "Yalnız acil işlerine bak", "İşlerinin yarısını üstlen", "Bütün işlerini devral"],
-		["o2", -1, "Yeni çalışan", "İşe yeni biri başladı. Yönetim işi ona sizin öğretmenizi istiyor.", 60, "Temel kuralları anlat", "İşi birlikte yaparak göster", "Önemli bir işi ona yaptır, sorumluluğu üstlen"],
-		["o3", -1, "Denetim", "İş yerinize denetim geliyor. Her şeyin düzgün olması gerekiyor.", 90, "Kendi bölümünü hazırla", "Kendi bölümünü ve kayıtları hazırla", "Bütün iş yerinin hazırlığını üstlen"],
-		["o4", -1, "Haftalık rapor", "Yönetim bu haftanın çalışma raporunu istiyor.", 60, "Geçen haftanın raporunu güncelle", "Rakamları yeniden topla, yeni rapor yaz", "Rapora kendi çözüm önerini de ekle"],
-		["o5", -1, "Şikâyet", "Bölümünüzle ilgili bir şikâyet geldi. Konuyu çözmeniz isteniyor.", 45, "Özür dile, şikâyeti yönetime ilet", "Şikâyet edenle görüş, sorunu gider", "Çalışma düzenini değiştirmeyi öner"],
-		["o6", -1, "Başka yerden teklif", "Başka bir iş yeri size teklif yaptı, yönetim bunu duydu.", 30, "Teklifle ilgilenmediğini söyle", "Düşündüğünü söyle, daha önemli işler iste", "Teklifi açıkça anlat, daha büyük sorumluluk iste"],
-		["o7", -1, "Yetişmeyen iş", "Bugün bitmesi gereken iş yetişmeyecek gibi görünüyor.", 90, "Yönetimden ek süre iste", "Önce önemli kısmı yetiştir", "Hepsini bugün bitireceğine söz ver"],
-		["o8", -1, "Bozulan alet", "İşte kullandığınız bir alet bozuldu.", 45, "Teknik servisi çağır, bekle", "Yedeğini bul, işe devam et", "Kendin onarmayı dene"],
-		["o9", -1, "Toplantı", "Yönetim görüşünüzü almak için sizi toplantıya çağırdı.", 30, "Dinle, sorulursa cevap ver", "Hazırladığın bir fikri anlat", "Yönetimin planındaki hatayı açıkça söyle"],
-		["o10", -1, "Eksik çalışan", "Bugün iki kişi işe gelmedi, işler aksıyor.", 120, "Kendi işini aksatmadan bitir", "Bir kişinin işini de üstlen", "İki kişinin işini de üstlen"],
-		["o11", -1, "Tasarruf", "Yönetim iş yerinin giderlerini azaltmak istiyor.", 60, "Gereksiz harcamaları listele", "Daha uygun fiyatlı malzeme bul", "Çalışma düzenini baştan kurmayı öner"],
-		["o12", -1, "Tartışma", "İki iş arkadaşınız tartıştı, ortam gergin.", 30, "İkisine de sakin olmalarını söyle", "İkisini ayrı ayrı dinle, ortak bir yol bul", "Herkesin önünde konuş, sorunu o an çöz"],
-		["o13", -1, "Önemli misafir", "İş yerinize önemli bir misafir geliyor, siz karşılayacaksınız.", 60, "Hazır programı uygula", "İş yerini gezdir, sorularını cevapla", "Ona özel bir tanıtım hazırla"],
-		["o14", -1, "Yapılan hata", "Dünkü işinizde bir hata fark ettiniz. Henüz kimse görmedi.", 45, "Yönetime hemen bildir", "Önce düzelt, sonra bildir", "Kimse fark etmeden düzeltmeye çalış"],
-		["o15", -1, "Yeni sistem", "İş yerinde yeni bir sisteme geçiliyor.", 90, "Kılavuzu okuyup adım adım öğren", "Kullanarak öğren", "İlk günden bütün işini yeni sisteme taşı"],
-		["o16", -1, "Eğitim günü", "Yönetim iş arkadaşlarınıza kısa bir eğitim vermenizi istiyor.", 60, "Hazır notları anlat", "Kendi örneklerinle anlat", "Herkese uygulamalı bir çalışma yaptır"],
-		["o17", -1, "Kaybolan belge", "Önemli bir belge bulunamıyor.", 45, "Arşivden kopyasını iste", "Belgeyi son kullananlarla konuş, izini sür", "Belgeyi baştan kendin hazırla"],
-		["o18", -1, "Yoğun gün", "Bugün bütün işler üst üste geldi.", 90, "İşleri sırayla yap", "Önce en önemlileri bitir", "Hepsini birlikte yürüt"],
-		["o19", -1, "İyileştirme fikri", "İşi kolaylaştıracak bir fikriniz var.", 60, "Fikrini yaz, yönetime ilet", "Küçük bir deneme yap, sonucunu göster", "Fikrini hemen bütün bölümde uygula"],
-		["o20", -1, "Geciken teslimat", "Beklenen teslimat gecikti, iş duruyor.", 60, "Gecikmeyi bildir, yeni saat ver", "Teslimatı yapanı ara, hızlandır", "Teslimatı kendin almaya git"],
+	// Sonuç rastgele değil: hazırlık + alan uzmanlığı + başlarken enerji, görevin zorluğuyla karşılaştırılır. Sonuçlar
+	// patronun beğenisini (0–100) değiştirir; başta bütün patronlar oyunun kendisi. Beğeni eşiği geçen kadrolu, iş yerinin
+	// tek Şef koltuğuna aday olur; gün dönümünde (12:00) en yüksek beğenili aday Şef olur, ücreti bir üst maaş grubu.
+	// SAYILAR GEÇİCİ (kullanıcı kararı bekliyor): süre, enerji, beğeni, günlük sınır, eşik, Şef ücreti.
+	// Görev: [kimlik, alan (−1 hepsi), başlık, metin, hızlı yol, özenli yol, zorluk]
+	const GOREV = [
+		["g1", -1, "Haftalık rapor", "Yönetim bu haftanın çalışma raporunu istiyor.", "Kısa bir özet yaz", "Ayrıntılı, rakamlı bir rapor hazırla", 40],
+		["g2", -1, "Hastalanan arkadaş", "Bir iş arkadaşınız hastalandı. Yönetim bugün onun işini de sizin üstlenmenizi istiyor.", "Yalnız acil kısmını bitir", "İşinin hepsini eksiksiz tamamla", 50],
+		["g3", -1, "Yeni çalışan", "İşe yeni biri başladı. Yönetim ona işi öğretmenizi istiyor.", "Temel şeyleri kısaca göster", "Bütün işi adım adım öğret", 45],
+		["g4", -1, "Şikâyet", "Yönetime bölümünüzle ilgili bir şikâyet geldi. Konuyu çözmeniz isteniyor.", "Şikâyet edene hemen dönüş yap", "Sorunun kaynağını bul ve düzelt", 55],
+		["a0a", 0, "Denetim günü", "Yarın binaya denetim gelecek. Yönetim her yerin pırıl pırıl olmasını istiyor.", "Göze görünen yerleri temizle", "Köşe bucak her yeri elden geçir", 45],
+		["a0b", 0, "Su baskını", "Bodrumdaki boru patladı, zemin su altında.", "Suyu çek, kurulamayı sonraya bırak", "Suyu çek, zemini kurula ve dezenfekte et", 50],
+		["a1a", 1, "Kalabalık öğle", "Öğle saatinde mekân doldu taştı. Patron hızlı ama düzgün servis istiyor.", "Siparişleri hızla çıkar", "Her masayla tek tek ilgilen", 45],
+		["a1b", 1, "Yeni ürün", "Patron menüye yeni bir ürün eklemek istiyor, denemeyi sizden bekliyor.", "Tarifi aynen uygula", "Birkaç deneme yap, en iyisini seç", 50],
+		["a2a", 2, "Grup rezervasyonu", "40 kişilik bir tur grubu geliyor. Yönetim karşılamanın kusursuz olmasını istiyor.", "Odaları sırayla dağıt", "Odaları önceden hazırla, herkesi adıyla karşıla", 50],
+		["a2b", 2, "Memnuniyetsiz misafir", "Bir misafir odasından memnun değil ve yüksek sesle şikâyet ediyor.", "Özür dile, oda değiştir", "Sorunu dinle, odayı değiştir, küçük bir ikram sun", 45],
+		["a3a", 3, "Kampanya haftası", "Bu hafta büyük indirim var. Patron rafların hep dolu olmasını istiyor.", "Boşalan rafları doldur", "Rafları yeniden düzenle, öne çıkan ürünleri göster", 45],
+		["a3b", 3, "Sayım günü", "Ay sonu stok sayımı yapılacak, rakamların tutması gerekiyor.", "Kabaca say, yaz", "Her ürünü tek tek say, kayıtla karşılaştır", 50],
+		["a4a", 4, "Acil teslimat", "Önemli bir müşterinin gönderisi bugün mutlaka yetişmeli.", "Kestirme yoldan hemen çık", "Rotayı planla, gönderiyi sağlam paketle, sonra çık", 45],
+		["a4b", 4, "Depo düzeni", "Depo karıştı. Yönetim her şeyin yerli yerinde olmasını istiyor.", "Ortadaki yığınları kaldır", "Rafları etiketle, her şeyi yerine yerleştir", 50],
+		["a5a", 5, "Arızalı hat", "Üretim hattında bir makine durdu, sipariş bekliyor.", "Makineyi geçici olarak çalıştır", "Arızanın kaynağını bul, kalıcı onar", 55],
+		["a5b", 5, "Kalite kontrol", "Son partide hatalı ürün çıktı. Yönetim kontrol istiyor.", "Rastgele birkaçına bak", "Partinin tamamını tek tek kontrol et", 45],
+		["a6a", 6, "Teslim tarihi", "Şantiyede teslim tarihi yaklaştı, iş geride.", "Hızlı çalış, ayrıntıları sonra düzelt", "Ölçüleri kontrol ederek düzgün çalış", 50],
+		["a6b", 6, "İş güvenliği", "Şantiyeye iş güvenliği denetimi gelecek.", "Eksik kaskları dağıt", "İskeleleri ve donanımı tek tek kontrol et", 45],
+		["a7a", 7, "Fırtına uyarısı", "Akşam fırtına bekleniyor, her şeyin güvenceye alınması gerekiyor.", "En önemlilerini bağla, içeri al", "Her şeyi sağlamlaştır, hayvanları ve tekneleri güvenceye al", 50],
+		["a7b", 7, "Pazar günü", "Yarın pazar kuruluyor, ürünlerin hazır olması gerekiyor.", "Ürünleri topla, kasalara koy", "Ürünleri ayıkla, en iyilerini seç, güzelce diz", 45],
+		["a8a", 8, "Kalabalık etkinlik", "Şehirde büyük bir etkinlik var, düzenin korunması gerekiyor.", "Girişte bekle, gözünü dört aç", "Alanı dolaş, riskli noktaları önceden belirle", 50],
+		["a8b", 8, "Kayıp eşya", "Bir sakin değerli bir eşyasını kaybettiğini bildirdi.", "Tutanak tut, haber bekle", "Son görüldüğü yerleri dolaş, kayıtlara bak", 45],
+		["a9a", 9, "Yoğun nöbet", "Acil servis bugün çok kalabalık. Başhekim hastalara aksamadan bakılmasını istiyor.", "Hastaları hızla sıraya koy", "Her hastayı dikkatle değerlendir, öncelikleri belirle", 55],
+		["a9b", 9, "Hasta dosyaları", "Hasta kayıtlarında eksikler var, denetimden önce tamamlanmalı.", "Eksik alanları doldur", "Her dosyayı baştan sona kontrol et", 45],
+		["a10a", 10, "Dava dosyası", "Bugün görülecek önemli bir davanın dosyası size verildi.", "Dosyaya hızla göz at", "Bütün belgeleri tek tek incele", 55],
+		["a10b", 10, "Sözleşme", "Bir şirket sözleşmesinin bugün gözden geçirilmesi gerekiyor.", "Önemli maddelere bak", "Her maddeyi satır satır incele", 45],
+		["a11a", 11, "Ay sonu kapanışı", "Ay sonu hesaplar kapanacak, rakamlar tutmalı.", "Toplamları kontrol et", "Her kalemi tek tek karşılaştır", 50],
+		["a11b", 11, "Önemli başvuru", "Önemli bir müşterinin başvurusu değerlendirilecek.", "Temel belgelere bakıp karar ver", "Bütün geçmişini incele, riskleri yaz", 45],
+		["a12a", 12, "Toplantı hazırlığı", "Yarın yönetim toplantısı var, her şeyin hazır olması gerekiyor.", "Salonu ve listeyi ayarla", "Sunumları, belgeleri ve ikramı tek tek hazırla", 45],
+		["a12b", 12, "Kayıp belge", "Eski dosyalar karışmış, bir belge acil aranıyor.", "İlgili dolaba bak", "Arşivi düzenleyerek belgeyi bul", 50],
+		["a13a", 13, "Sınav haftası", "Sınavlar yaklaşıyor, öğrencilerin hazır olması gerekiyor.", "Konuları kısaca tekrar et", "Eksikleri tek tek belirle, ek çalışma yap", 50],
+		["a13b", 13, "Veli toplantısı", "Bu akşam veli toplantısı var.", "Genel bir konuşma yap", "Her öğrenci için ayrı not hazırla", 45],
+		["a14a", 14, "Yeni üyeler", "Bir grup yeni üye katıldı.", "Herkese aynı programı ver", "Her biri için ayrı program hazırla", 45],
+		["a14b", 14, "Turnuva", "Hafta sonu bir turnuva var, hazırlık sizde.", "Kısa bir ısınma programı yap", "Rakipleri incele, ayrıntılı plan hazırla", 55],
+		["a15a", 15, "Gösteri gecesi", "Bu akşam önemli bir gösteri var, salon dolu olacak.", "Bildiğin parçalarla çık", "Saatlerce prova yap, yeni bir şey hazırla", 50],
+		["a15b", 15, "Yeni çalışma", "Yönetim yeni bir çalışmanızı sergilemek istiyor.", "Eski bir çalışmayı düzenle", "Baştan yeni bir çalışma hazırla", 45],
+		["a16a", 16, "Son dakika", "Şehirde önemli bir gelişme oldu, haber hemen çıkmalı.", "Elindeki bilgiyle hemen yayınla", "Kaynakları doğrula, sonra yayınla", 50],
+		["a16b", 16, "Röportaj", "Tanınmış bir sakinle röportaj ayarlandı.", "Hazır sorularla git", "Kişiyi araştır, özel sorular hazırla", 45],
+		["a17a", 17, "Yeni kampanya", "Bir müşteri yeni kampanyası için fikir istiyor.", "Hazır bir şablonu uyarla", "Müşteriyi araştır, özgün bir fikir geliştir", 50],
+		["a17b", 17, "Açılış etkinliği", "Bir firmanın açılış etkinliği size verildi.", "Standart bir düzen kur", "Her ayrıntıyı planla, yeri önceden gez", 45],
+		["a18a", 18, "Sistem çöktü", "Şirketin sistemi çöktü, herkes bekliyor.", "Yeniden başlat, çalıştır", "Hatanın kaynağını bul, kalıcı çöz", 55],
+		["a18b", 18, "Yeni özellik", "Yönetim yazılıma yeni bir özellik eklenmesini istiyor.", "Çalışan ilk hâlini teslim et", "Deneyerek hatasız teslim et", 45],
+		["a19a", 19, "Proje teslimi", "Bir projenin hesapları yarın teslim edilmeli.", "Ana hesapları bitir", "Her hesabı iki kez kontrol et", 50],
+		["a19b", 19, "Beklenmedik sonuç", "Laboratuvarda beklenmedik bir sonuç çıktı.", "Sonucu olduğu gibi raporla", "Deneyi tekrarla, sonra raporla", 45],
+		["a20a", 20, "Özel davet", "Bir müşteri bu akşamki özel bir davete hazırlanmak istiyor.", "Bilinen bir modeli uygula", "Müşteriyle konuş, ona özel bir görünüm hazırla", 50],
+		["a20b", 20, "Yoğun gün", "Bugün randevular üst üste.", "Her müşteriyi hızla bitir", "Sırayı ayarla, her müşteriye özen göster", 45],
 	];
-	// [ad, temel başarısızlık riski %, enerji, başarıda beğeni, başarısızlıkta beğeni]
-	const RISK = [["Düşük risk", 33, 5, 3, -1], ["Orta risk", 50, 10, 5, -2], ["Yüksek risk", 66, 15, 11, -3]], OLAY_GUNLUK = 3;
-	const olayBul = (id) => OLAY.find((g) => g[0] === id);
-	function olaylar(alan, yapilan, k) {   // havuzdakiler görülmeden aynı olay gelmez; sıra kişiye göre karışık
-		const say = (id) => yapilan.filter((x) => x === id).length, h = OLAY.filter((g) => g[1] === -1 || g[1] === alan).map((g) => g[0]);
-		const enAz = Math.min(...h.map(say));
-		return karistir(h, "olay|" + k + "|" + enAz).filter((id) => say(id) === enAz).slice(0, 2).map(olayBul);
+	// yol: [ad, süre (dk, gerçek), enerji, hazırlık puanı, başarıda beğeni, başarısızlıkta beğeni] — GEÇİCİ
+	const YOL = [["Hızlı", 30, 5, 10, 4, -5], ["Özenli", 120, 12, 25, 7, -3]];
+	const PANEL = { TABAN: 30, GUNLUK: 6, ESIK: 40 };
+	const gorevBul = (id) => GOREV.find((g) => g[0] === id) || null;
+	// sıradaki iki görev: kişinin alanınınkiler ve hepsine açık olanlar, yaptığı görev sayısına göre sırayla
+	function gorevler(alan, yapilan) {
+		const h = GOREV.filter((g) => g[1] === -1 || g[1] === alan);
+		return [h[yapilan % h.length], h[(yapilan + 1) % h.length]];
 	}
-	// temel risk + kişinin durumu (en çok 8 puan; karardaki örnek: dinlenmiş Usta 33 → 25, yorgun yeni başlayan 41)
-	const olayRisk = (c, e, hz, u) => Math.floor(RISK[c][1] - (e + hz) / 20 + 3 - 2 * Math.min(u, 3) + 0.5);
-	function olaySonuc(id, o) {   // sonuç seçim anında bellidir (kaydın kimliğinden)
-		const c = Math.max(0, Math.min(2, +o.c || 0)), p = olayRisk(c, +o.e || 0, +o.h || 0, +o.u || 0), ok = rastgele("olay|" + id)() * 100 >= p;
-		return { ok, p, bg: RISK[c][ok ? 3 : 4] };
+	// sonuç: puan = taban + hazırlık + uzmanlık % × 3 + başlarken enerji (−50..+50) × 0,5; zorluğa eşit ya da yüksekse başarı
+	function panelHesap(o) {
+		const g = gorevBul(o.s), y = YOL[o.c] || YOL[0];
+		const uz = Math.round((+o.u || 0) * 3), en = Math.round((+o.e || 0) * 0.5);
+		const p = PANEL.TABAN + y[3] + uz + en, z = g ? g[6] : 50, ok = p >= z;
+		return { ok, p, z, haz: y[3], uz, en, bg: ok ? y[4] : y[5] };
 	}
-	const olayNeden = (o, ok) => ok ? (o.e >= 0 ? "Dinlenmiştin, işin üstesinden geldin." : "Yorgundun ama başardın.")
-		: o.e < 0 ? "Enerjin düşüktü." : o.h < 0 ? "Huzurun düşüktü." : (+o.u || 0) < 1 ? "Bu işte daha deneyimin az." : "Risk vardı, bu kez olmadı.";
-	const dakikaYaz = (d) => d < 60 ? d + " dakika" : Math.floor(d / 60) + " saat" + (d % 60 ? " " + d % 60 + " dakika" : "");
-	// beğeni: sonuçların zaman sırasıyla toplamı, 0–100 arasında. isB: şimdiki işin başlangıcı; beğeni şirkete aittir, iş değişince sıfırdan başlar
-	function begeni(olaylar, isB) {
+	// beğeni: sonuçların zaman sırasıyla toplamı, 0–100 arasında
+	function begeni(olaylar) {
 		let b = 0;
-		for (const o of Object.values(olaylar || {}).filter((x) => x && x.r && !(x.b < isB)).sort((x, y) => x.b - y.b))
+		for (const o of Object.values(olaylar || {}).filter((x) => x && x.r).sort((x, y) => x.b - y.b))
 			b = Math.max(0, Math.min(100, b + (+o.r.bg || 0)));
 		return b;
 	}
-	return { KAZA, KAZA_ALAN, ALAN, M, UCRET, AY0, GUN, ILK, KADRO, BEDEL, IADESIZ, SEVIYE, TUR, KURS, gunNo, gunAnah, ilanlar, kura, giderler, ILAN2, KILIT, GUNLUK_BASVURU, ilanlar2, ilanBedel, ilanAylik, ilanDurum, ilanSart, ilanBasvurulari, ilanKazanilan, isYaz, koltuklar, koltukUygun, isBilgi, ilanBul, ilanAd, ilBedel, gorevBitti, seviye,
-		OLAY, RISK, OLAY_GUNLUK, olayBul, olaylar, olayRisk, olaySonuc, olayNeden, dakikaYaz, begeni };
+	// Şef seçimi (gün sonu): koltuk boşsa eşiği geçen adaylardan en yüksek beğenili (eşitse önce aday olan, sonra ad)
+	function sefKazanan(adaylar) {
+		const l = Object.entries(adaylar || {}).filter(([, a]) => a && +a.bg >= PANEL.ESIK)
+			.sort((x, y) => (+y[1].bg - +x[1].bg) || (+x[1].t - +y[1].t) || (x[0] < y[0] ? -1 : 1));
+		return l.length ? l[0][0] : "";
+	}
+	const yerAnah = (s) => String(s || "").toLowerCase().replace(/[.#$\[\]\/]/g, ",").slice(0, 80);
+	const sefUcret = (grup) => UCRET[Math.min(UCRET.length - 1, grup + 1)];
+	return { ALAN, M, UCRET, AY0, GUN, ILK, KADRO, BEDEL, SEVIYE, TUR, KURS, gunNo, gunAnah, ilanlar, kura, giderler, seviye,
+		GOREV, YOL, PANEL, gorevBul, gorevler, panelHesap, begeni, sefKazanan, yerAnah, sefUcret };
 })();
 		</script>
 		<script>
@@ -2649,9 +2067,6 @@ body.mk-foto #mk-cerez, body.mk-foto #kontrol, body.mk-foto #yk-ilk, body.mk-fot
 #mkb .i8 button { grid-column: 2; grid-row: 1 / span 2; padding: 8px 12px; border-radius: 12px; border: 2px solid var(--kenar); background: var(--deniz); color: #fff6e4; font-weight: 800; font-size: 11.5px; box-shadow: 0 3px 0 var(--golge); }
 #mkb .i8 button:disabled { background: var(--kum); color: #5d6680; box-shadow: none; cursor: default; }
 #mkb .i8.secili { border-color: #2fa35a; }
-#mkb .i8.iki small { grid-column: 1 / -1; }
-#mkb .i8 .dg { grid-column: 1 / -1; display: flex; gap: 8px; margin-top: 6px; }
-#mkb .i8 .dg button { flex: 1; }
 #mkb .kadro { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; padding-top: 10px; border-top: 2px dashed var(--kum); }
 #mkb .kadro b { font-size: 12px; }
 #mkb .kadro p { grid-column: 1; margin: 0; font-size: 10.5px; color: var(--soluk); line-height: 1.4; }
@@ -3395,9 +2810,10 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 	const kadrosu = (h) => { const v = m8(); return v ? v.is[anah8(h)] || null : null; };
 	function meslekCip(h, meslek) {
 		const r = kadrosu(h), m = r ? r.m : meslek && meslek !== "—" ? meslek : "";
-		return `<em class="kd ${r ? "kadrolu" : ""}">${m ? esc(m) + " · " : ""}${r ? "Kadrolu" : "Geçici"}</em>`;
+		const sef = r && Object.values((m8() || {}).sef || {}).some((s) => s && s.k === anah8(h));   // Panel: Şef koltuğu
+		return `<em class="kd ${r ? "kadrolu" : ""}">${m ? esc(m) + " · " : ""}${r ? (sef ? "Kadrolu · Şef" : "Kadrolu") : "Geçici"}</em>`;
 	}
-	// PANEL (kullanıcı, 2026-11-21; kurallar window.M802 OLAY/RISK): oyun ile oyuncunun konuştuğu yer
+	// PANEL (kullanıcı, 2026-11-21; kurallar window.M802 GOREV/YOL/PANEL): oyun ile oyuncunun konuştuğu yer
 	const kalanYaz = (ms) => {
 		const s = Math.max(0, Math.ceil(ms / 1000)), dk = String(Math.floor((s % 3600) / 60)).padStart(2, "0"), sn = String(s % 60).padStart(2, "0");
 		return s >= 3600 ? Math.floor(s / 3600) + ":" + dk + ":" + sn : Math.floor(s / 60) + ":" + sn;
@@ -3405,92 +2821,75 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 	function panelBilgi() {
 		const v = m8(), M8 = window.M802;
 		if (!v) return null;
-		const K = v.K, benim = v.is[K], mr = benim ? M8.isBilgi(benim) : M8.M[(bilgi && bilgi.meslek) || ""];
+		const K = v.K, benim = v.is[K], mr = M8.M[benim ? benim.m : (bilgi && bilgi.meslek) || ""];
 		const uzG = benim && mr ? Object.keys((v.uzm[K] || {})["a" + mr[1]] || {}).length : 0;
-		const yer = (benim && benim.y) || (bilgi && bilgi.isyeri) || "";
-		return { v, M8, K, benim, mr, alan: mr ? mr[1] : -1, uz: Math.min(150, uzG) / 10, yer, bg: M8.begeni(v.panel, benim ? benim.b : 0) };
+		const yer = (bilgi && bilgi.isyeri) || "";
+		return { v, M8, K, benim, mr, alan: mr ? mr[1] : -1, uz: Math.min(150, uzG) / 10, yer, yk: M8.yerAnah(yer), bg: M8.begeni(v.panel) };
 	}
-	const olayAlt = (M8, c, d, uz) => { const y = M8.RISK[c]; return `${y[0]} · Başarı şansın %${100 - M8.olayRisk(c, d.enerji || 0, d.huzur || 0, uz)} · Beğeni +${y[3]} / −${-y[4]} · Enerji −${y[2]}`; };
 	function panel802() {
 		const pb = panelBilgi(), d = dur();
 		if (!pb) return `<p class="bilgi">Yükleniyor…</p>`;
 		if (!d) return DURUM_YOK;
-		const { v, M8, K, alan, yer, bg } = pb, now = miniakentSimdi(), n = M8.gunNo(now);
+		const { v, M8, K, benim, mr, alan, yer, yk, bg } = pb, P = M8.PANEL, now = miniakentSimdi(), n = M8.gunNo(now);
 		const ol = Object.entries(v.panel || {}).map(([id, o]) => Object.assign({ id }, o)).filter((o) => o && o.b).sort((a, b) => b.b - a.b);
 		let h = `<div class="kutu"><span class="etiket">Patronun beğenisi</span><div class="satir"><span>${esc(yer || "İş yeri")} · Yönetim</span><b>${bg} / 100</b></div>${ada(bg / 100)}
-			<span class="kucuk">Görevlerin sonucu beğeniyi artırır ya da azaltır.</span></div>`;
+			<span class="kucuk">Görevlerin sonucu beğeniyi artırır ya da azaltır. Şeflik için ${P.ESIK} beğeni ve kadro gerekir.</span></div>`;
+		// Şef koltuğu: iş yerinde tek; gün dönümünde en yüksek beğenili aday oturur
+		const sefYer = v.sef[yk], sefim = sefYer && sefYer.k === K, dun = (v.sefAday["g" + (n - 1)] || {})[yk], bugunA = (v.sefAday["g" + n] || {})[yk];
+		if (sefim && mr) h += `<div class="kutu"><span class="etiket">Şef</span><p class="bilgi"><b>${esc(yer)}</b> Şefisin. Saatlik ücretin ${papel(M8.sefUcret(mr[0]))}.</p></div>`;
+		else if (sefYer) h += `<p class="bilgi">Bu iş yerinin Şefi: <b>@${esc(sefYer.k.replace(/,/g, "."))}</b></p>`;
+		else if (dun && dun[K]) {
+			const kz = M8.sefKazanan(dun);
+			h += `<div class="kutu"><p class="bilgi">${kz && kz !== K ? `Şefliğe <b>@${esc(kz.replace(/,/g, "."))}</b> seçildi: onun beğenisi ${dun[kz].bg}, seninki ${dun[K].bg}.`
+				: kz === K ? "Şefliğe sen seçildin. Koltuğun hazırlanıyor…" : `Şefliğe kimse seçilmedi: ${P.ESIK} beğeniye ulaşan aday yoktu.`}</p></div>`;
+		}
+		if (!sefYer && bugunA && bugunA[K]) h += `<div class="kutu"><p class="bilgi">Şeflik adaylığın alındı (beğenin ${bugunA[K].bg}). Değerlendirme ${sure(M8.AY0 + (n + 1) * M8.GUN - now)} sonra · ${Object.keys(bugunA).length} aday.</p></div>`;
+		else if (!sefYer && bg >= P.ESIK) h += !benim ? `<div class="kutu"><p class="bilgi">Yönetimde adınız geçiyor. Şeflik için önce kadrolu olmalısınız.</p></div>`
+			: yer ? `<div class="kutu"><b>Yönetimde adınız Şeflik için geçiyor.</b><p class="bilgi">Aday olursanız değerlendirme gün dönümünde (12:00) yapılır; aynı iş yerindeki adaylardan beğenisi en yüksek olan Şef olur.</p>
+				<div class="ikili"><button class="evet" data-p802sef="1">Şefliğe aday ol</button></div></div>` : "";
 		// süren görev ya da yeni görevler
 		const aktif = ol.find((o) => !o.r);
 		if (aktif) {
-			const g = M8.olayBul(aktif.s), kalan = +aktif.bit - now;
-			h += `<div class="bolum">Süren görev</div><div class="kutu"><b>${esc(g ? g[2] : "Görev")}</b><p class="bilgi">${esc(g ? g[5 + aktif.c] : "")}</p>
+			const g = M8.gorevBul(aktif.s), y = M8.YOL[aktif.c] || M8.YOL[0], kalan = +aktif.bit - now;
+			h += `<div class="bolum">Süren görev</div><div class="kutu"><b>${esc(g ? g[2] : "Görev")}</b><p class="bilgi">${esc(g ? g[4 + aktif.c] : "")}</p>
 				<div class="satir"><span>${kalan > 0 ? "Sonuca kalan" : "Sonuç hesaplanıyor…"}</span><b ${kalan > 0 ? `data-p802bit="${aktif.bit}"` : ""}>${kalan > 0 ? kalanYaz(kalan) : ""}</b></div>
-				${ada(1 - Math.max(0, kalan) / ((g ? g[4] : 60) * 60000))}<span class="kucuk">Sayfayı kapatabilirsin; süre gerçek zamanla işler.</span></div>`;
+				${ada(1 - Math.max(0, kalan) / (y[1] * 60000))}<span class="kucuk">Sayfayı kapatabilirsin; süre gerçek zamanla işler.</span></div>`;
 		} else {
 			const bugun = ol.filter((o) => M8.gunNo(o.b) === n).length;
-			h += `<div class="bolum">Yeni görevler</div><p class="bilgi">Bugün ${bugun} / ${M8.OLAY_GUNLUK} görev · sonuç süre bitince gelir</p>`;
-			if (bugun >= M8.OLAY_GUNLUK) h += `<p class="bilgi">Bugünkü görev hakkın bitti. Yeni görevler 12:00'de.</p>`;
-			else for (const g of M8.olaylar(alan, ol.map((o) => o.s), K))
-				h += `<div class="kutu"><b>${esc(g[2])}</b><p class="bilgi">${esc(g[3])} Süre: ${M8.dakikaYaz(g[4])}.</p>${M8.RISK.map((y, c) => `<button class="git" data-p802="${g[0]}|${c}"><b>${esc(g[5 + c])}</b>
-					<span>${olayAlt(M8, c, d, pb.uz)}</span></button>`).join("")}</div>`;
+			h += `<div class="bolum">Yeni görevler</div><p class="bilgi">Bugün ${bugun} / ${P.GUNLUK} görev · sonuç süre bitince gelir</p>`;
+			if (bugun >= P.GUNLUK) h += `<p class="bilgi">Bugünkü görev hakkın bitti. Yeni görevler 12:00'de.</p>`;
+			else for (const g of M8.gorevler(alan, ol.length))
+				h += `<div class="kutu"><b>${esc(g[2])}</b><p class="bilgi">${esc(g[3])}</p>${M8.YOL.map((y, c) => `<button class="git" data-p802="${g[0]}|${c}"><b>${esc(g[4 + c])}</b>
+					<span>${y[0]} · ${y[1] >= 60 ? y[1] / 60 + " saat" : y[1] + " dakika"} · Enerji −${y[2]}</span></button>`).join("")}</div>`;
 		}
 		// sonuçlar: gerekçesiyle
 		const biten = ol.filter((o) => o.r).slice(0, 5);
 		if (biten.length) {
 			h += `<div class="bolum">Sonuçlar</div>`;
 			for (const o of biten) {
-				const g = M8.olayBul(o.s), ok = !!o.r.ok, bgd = +o.r.bg || 0;
+				const g = M8.gorevBul(o.s), x = M8.panelHesap(o), ok = !!o.r.ok, bgd = +o.r.bg || 0;
+				const neden = ok ? (o.c === 1 ? "Özenli hazırlığın işe yaradı." : "Hızlı ve yeterli oldun.")
+					: x.en < 0 ? "Yorgundun." : o.c === 0 ? "Acele ettin." : "Uzmanlığın yetmedi.";
+				const ii = (k, t) => `${k} ${t >= 0 ? "+" : "−"}${Math.abs(t)}`;
 				h += `<div class="kutu"><div class="satir"><span>${esc(g ? g[2] : "")}</span><b>${ok ? "Başarılı" : "Başarısız"} · ${bgd >= 0 ? "+" : "−"}${Math.abs(bgd)} beğeni</b></div>
-					<span class="kucuk">${esc(g ? g[5 + o.c] : "")}. ${M8.olayNeden(o, ok)} Başarı şansın %${100 - o.r.p} idi.</span></div>`;
+					<span class="kucuk">${esc(g ? g[4 + o.c] : "")}. ${neden} Puan ${x.p} (taban ${P.TABAN}, ${ii("hazırlık", x.haz)}, ${ii("uzmanlık", x.uz)}, ${ii("enerji", x.en)}), gereken ${x.z}.</span></div>`;
 			}
 		}
 		return h;
 	}
 	let kurslarAcik = false;
-	// Kariyer ilanları (uygulamadaki _ilan2_ciz ile aynı düzen)
-	let ilanHepsi = false;
-	function ilan2Ciz(v, M8, now, n, K, para) {
-		const ki = v.is[K], kilit = ki && ki.y && !ki.d ? Math.max(0, ki.b + M8.KILIT - now) : 0, uz = v.uzm[K] || {};
-		let h = "";
-		if (kilit) for (const x of M8.ilanKazanilan(K, v.basvuru, now)) if (x.il.s >= ki.b && !(x.n === ki.n && x.il.key === (ki.sb || "i" + ki.i)))
-			h += `<div class="kutu"><p class="bilgi">${esc(M8.ilanAd(x.il))} · ${esc(x.il.yer)} ilanını da kazandın. Bu işi seçersen şimdiki işinden ayrılırsın.</p><div class="ikili"><button class="evet" data-issec="${x.n}|${x.il.key}">Bu işi seç</button></div></div>`;
-		const benimB = M8.ilanBasvurulari(K, v.basvuru), bugun = benimB.filter((x) => M8.gunNo(x.at) === n).length, son = benimB.filter((x) => now < x.il.s + M8.GUN);
-		if (son.length) h += `<div class="bolum">Başvuruların</div>` + son.map((x) => `<div class="kutu"><div class="satir"><span>${esc(M8.ilanAd(x.il))} · ${esc(x.il.yer)}</span><b>${now < x.il.s ? `Sonuç ${sure(x.il.s - now)} sonra`
-			: M8.ilanDurum(x.n, x.il, v.basvuru["g" + x.n], now).kazanan.includes(K) ? "Kazandın" : "Kura sana çıkmadı"}</b></div></div>`).join("");
-		h += `<div class="bolum">İş ilanları</div><p class="bilgi">${kilit ? `İşe yeni girdin. ${sure(kilit)} sonra başka ilana başvurabilirsin.` : `Bugün ${bugun} / ${M8.GUNLUK_BASVURU} başvuru · başvuru bedeli geri verilmez`}</p>`;
-		const uygun = [], oteki = [], calisan = (il) => Object.values(v.is).filter((r) => r && r.y === il.yer && r.m === il.m).length;
-		for (const g of [n - 1, n]) for (const il of M8.ilanlar2(g)) {
-			if (now < il.t || now >= il.s || calisan(il) >= il.a || (ki && ki.y === il.yer && ki.m === il.m)) continue;
-			const eksik = M8.ilanSart(il.m, Object.keys(uz["a" + M8.M[il.m][1]] || {}).length, v.yet);
-			(eksik ? oteki : uygun).push([g, il, eksik]);
-		}
-		const kart = ([g, il, eksik]) => {
-			const m = il.rb ? [il.g, il.al] : M8.M[il.m], d = M8.ilanDurum(g, il, v.basvuru["g" + g], now), ben = d.kisi.includes(K), bedel = M8.ilBedel(il), hemen = il.rb ? 0 : M8.ilanAylik(il.m);
-			return `<div class="i8 iki ${ben ? "secili" : ""}"><b>${esc(M8.ilanAd(il))}</b><span class="fiyat">Saatlik ${papel(M8.UCRET[m[0]])}</span><small>${esc(il.yer)} · ${esc(M8.ALAN[m[1]])}</small>
-				<small>Mesleki risk: ${M8.KAZA[M8.KAZA_ALAN[m[1]]][0]}</small>
-				<small>${d.sayi} başvuru · ${d.hemen || il.rb ? 1 : 2} kadro · kalan ${sure(il.s - now)}</small>${il.rb ? "<small>Görev süresi 60 gün. Süre bitince koltuk yeniden ilana çıkar.</small>" : ""}${eksik ? `<small>${esc(eksik)}</small>`
-				: `<div class="dg"><button data-ib="${g}|${il.key}" ${ben || kilit || bugun >= M8.GUNLUK_BASVURU || para < bedel ? "disabled" : ""}>${ben ? "Başvurdun" : "Başvur · " + papel(bedel)}</button>${il.rb ? "" : `<button data-ih="${g}|${il.key}" ${d.hemen || kilit || para < hemen ? "disabled" : ""}>${d.hemen ? "Alındı" : "Hemen Al · " + papel(hemen)}</button>`}</div>`}</div>`;
-		};
-		const sirala = (a, b) => a[1].s - b[1].s;
-		const yon = M8.koltuklar(n, v.is, v.uzm).filter((il) => M8.koltukUygun(il.al, il.gerek, Object.keys(uz["a" + il.al] || {}).length, ki));
-		if (yon.length) h += `<div class="bolum">Yönetici ilanları</div>${yon.map((il) => kart([n, il, ""])).join("")}<div class="bolum">Meslek ilanları</div>`;
-		h += uygun.length ? uygun.sort(sirala).map(kart).join("") : `<p class="bilgi">Şu an başvurabileceğin ilan yok. İlanlar gün içinde farklı saatlerde çıkar.</p>`;
-		h += `<button class="k-ac" data-ilanhepsi="1"><span>Şartını karşılamadığın ilanlar (${oteki.length})</span><span>${ilanHepsi ? "▴" : "▾"}</span></button>`;
-		return h + (ilanHepsi ? oteki.sort(sirala).map(kart).join("") : "");
-	}
 	function ilan802() {
 		const v = m8(), M8 = window.M802;
 		if (!v) return `<p class="bilgi">Yükleniyor…</p>`;
 		const now = miniakentSimdi(), n = M8.gunNo(now), K = v.K, il = M8.ilanlar(n), e = bilgi && bilgi.ekonomi;
 		const para = e ? e.bakiye : 0, benim = v.is[K], s = M8.kura(n, v.basvuru["g" + n]), bas = s.kisi[K];
 		let h = "";
-		if (n >= M8.ILAN2) h += ilan2Ciz(v, M8, now, n, K, para);
-		const dun = n - 1 < M8.ILAN2 && v.basvuru["g" + (n - 1)], sd = dun && M8.kura(n - 1, dun), db = sd && sd.kisi[K];   // dünün sonucu
+		const dun = v.basvuru["g" + (n - 1)], sd = dun && M8.kura(n - 1, dun), db = sd && sd.kisi[K];   // dünün sonucu
 		if (db) h += `<div class="kutu"><p class="bilgi">${sd.ilan[db.i].kazanan.has(K)
 			? `<b>${esc(M8.ilanlar(n - 1)[db.i])}</b> ilanını kazandın.`
-			: `<b>${esc(M8.ilanlar(n - 1)[db.i])}</b> ilanında kura sana çıkmadı.${n - 1 >= M8.IADESIZ ? "" : ` ${papel(M8.BEDEL)} geri verildi.`}`}</p></div>`;
-		if (!benim && n < M8.ILAN2) {
-			h += `<div class="bolum">Başlangıç ilanları</div><p class="bilgi">Kalan süre ${sure(M8.AY0 + (n + 1) * M8.GUN - now)} · başvuru ${papel(M8.BEDEL)} · geri verilmez</p>`;
+			: `<b>${esc(M8.ilanlar(n - 1)[db.i])}</b> ilanında kura sana çıkmadı. ${papel(M8.BEDEL)} geri verildi.`}</p></div>`;
+		if (!benim) {
+			h += `<div class="bolum">Başlangıç ilanları</div><p class="bilgi">Kalan süre ${sure(M8.AY0 + (n + 1) * M8.GUN - now)} · başvuru ${papel(M8.BEDEL)} · kazanamazsan geri verilir</p>`;
 			il.forEach((m, i) => {
 				const r = M8.M[m], kac = s.ilan[i].basvuran.length, ehl = r[2] === 2 && !v.yet.eh, ben = bas && bas.i === i;
 				const yaz = ben ? "Başvurdun" : ehl ? "Ehliyet gerekir" : "Başvur";
@@ -3501,7 +2900,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		}
 		// kariyer alanı uzmanlığı: yalnız kazanılmış alanlar ve şu anki işin alanı
 		const uz = v.uzm[K] || {}, alanlar = new Set(Object.keys(uz).map((a) => +a.slice(1)));
-		if (M8.isBilgi(benim)) alanlar.add(M8.isBilgi(benim)[1]);
+		if (benim && M8.M[benim.m]) alanlar.add(M8.M[benim.m][1]);
 		if (alanlar.size) {
 			h += `<div class="bolum">Uzmanlık</div>`;
 			for (const a of alanlar) {
@@ -3690,7 +3089,6 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 			const d = dur();
 			if (!d) return DURUM_YOK;
 			return (d.hastane ? `<div class="kutu"><span class="etiket">Hastanede</span><p class="bilgi">Taburcu olmana ${Math.ceil(d.hastane / 60)} dakika kaldı.</p></div>` : "")
-				+ (d.kaza ? `<div class="kutu"><span class="etiket">İş kazası</span><p class="bilgi">Bugün iş kazası geçirdin. Sağlığın 20 düştü.</p></div>` : "")
 				+ tbar("Durum", "Kötü", "İyi", d.durum) + tbar("Enerji", "Yorgun", "Enerjik", d.enerji)
 				+ tbar("Huzur", "Stresli", "Huzurlu", d.huzur) + tbar("Sağlık", "Hasta", "Sağlıklı", d.saglik)
 				+ `<p class="bilgi">Durum; enerji, huzur ve sağlığın ortalamasıdır. Enerji ya da huzur çok düşerse sağlık bozulur; sağlık çok düşerse karakterin hastaneye kaldırılır (${papel(3000)}).</p>`;
@@ -3716,11 +3114,11 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 					${iz.kalan > 0 && !iz.bugun ? `<button class="koyu" data-izinal="1">İzin iste</button>` : ""}</div>`;
 			} else if (d.serbest) h += `<p class="bilgi">${esc(d.serbest)}: şu an etkinliğe gidemezsin.</p>`;
 			const kapali = !!d.serbest;
-			h += `<div class="etk-l">${d.yerler.map((y) => `<div class="etk-s"><div class="ad">${esc(y.ad)}<small>${esc(y.alt)} · Enerji ${isaret(y.enerji) || "0"} · Huzur ${isaret(y.huzur) || "0"} · Sağlık ${isaret(y.saglik || 0) || "0"}</small></div>
+			h += `<div class="etk-l">${d.yerler.map((y) => `<div class="etk-s"><div class="ad">${esc(y.ad)}<small>${esc(y.alt)} · Enerji ${isaret(y.enerji) || "0"} · Huzur ${isaret(y.huzur) || "0"}</small></div>
 				<span class="fiyat">${y.ucret ? papel(y.ucret) : "Ücretsiz"}</span>
-				<button data-etk="${y.id}|0" ${kapali || !y.yeter ? "disabled" : ""}>Yürü</button><button class="koyu" data-etk="${y.id}|1" ${kapali || !y.taksi ? "disabled" : ""}>Taksi · ${papel(20)}</button></div>`).join("")}</div>`;
+				<button data-etk="${y.id}|0" ${kapali || !y.yeter ? "disabled" : ""}>Yürü</button><button class="koyu" data-etk="${y.id}|1" ${kapali || !y.taksi ? "disabled" : ""}>Taksi</button></div>`).join("")}</div>`;
 			h += parkurKutu() + ktSonucKutu();
-		return h + `<p class="bilgi">Bir etkinlik 1 oyun saati sürer, ücreti varınca ödenir. Taksi ${papel(20)}; yürümek ücretsiz. Değerler bir etkinlik içindir; Kartopu ve Kardan Adam'da saat başına.</p>`;
+		return h + `<p class="bilgi">Bir etkinlik 1 oyun saati sürer, ücreti varınca ödenir. Taksi ${papel(20)}; yürümek ücretsiz. Değerler oyun saati başına.</p>`;
 		}],
 		ilan: ["Karakterim", () => S8 ? ilan802() : `<div class="kutu bos"><p class="bilgi">Şu an açık ilan yok. İlanlar gün içinde farklı saatlerde çıkar.</p></div>`],
 		panel: ["Panel", () => S8 ? panel802() : ""],   // üstten iner (kullanıcı, 2026-11-25)
@@ -4292,7 +3690,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		let sayi = ol.filter((o) => o.r && gor.indexOf(o.id) < 0).length;
 		if (!ol.some((o) => !o.r) && g.gun !== gn) {
 			const pb = panelBilgi(), bugun = ol.filter((o) => M8.gunNo(o.b) === gn).length;
-			if (pb && bugun < M8.OLAY_GUNLUK) sayi += M8.olaylar(pb.alan, ol.map((o) => o.s), pb.K).length;
+			if (pb && bugun < M8.PANEL.GUNLUK) sayi += (M8.gorevler(pb.alan, ol.length) || []).length;
 		}
 		return sayi;
 	}
@@ -4406,16 +3804,9 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		else if (d.al || d.basvur) onay(d.al ? "al" : "basvur", d.al || d.basvur);
 		// Test802 (2026-11-20): başvuru, kurs
 		else if (d.kurslar) { kurslarAcik = !kurslarAcik; ciz(); }
-		else if (d.ilanhepsi) { ilanHepsi = !ilanHepsi; ciz(); }
-		else if ((d.ib || d.ih || d.issec) && m8()) {
-			const M8 = window.M802, [gn, key] = (d.ib || d.ih || d.issec).split("|"), n = +gn, il = M8.ilanBul(n, key);
-			if (d.issec) window.m802IsSec(n, il).then(ciz);
-			else if (d.ib) onay802(M8.ilanAd(il), papel(M8.ilBedel(il)) + " ödenecek. İlan bitince kura çekilir; başvuru bedeli geri verilmez.", "Başvur", false, () => window.m802IlanBasvur(n, key));
-			else onay802(il.m, papel(M8.ilanAylik(il.m)) + " ödenecek ve iş hemen senin olacak.", "Hemen Al", false, () => window.m802HemenAl(n, il));
-		}
 		else if (d.b802 !== undefined && m8()) {
 			const M8 = window.M802, m = M8.ilanlar(M8.gunNo(miniakentSimdi()))[+d.b802], para = bilgi && bilgi.ekonomi ? bilgi.ekonomi.bakiye : 0;
-			onay802(m, papel(M8.BEDEL) + " ödenecek. Kura gün bitince çekilir; başvuru bedeli geri verilmez. Bugün yalnız bir ilana başvurabilirsin.",
+			onay802(m, papel(M8.BEDEL) + " ödenecek. Kura gün bitince çekilir; kazanamazsan geri verilir. Bugün yalnız bir ilana başvurabilirsin.",
 				"Başvur", para < M8.BEDEL, () => window.m802Basvur(+d.b802));
 		}
 		else if (d.k802 && m8()) {
@@ -4431,9 +3822,14 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		else if (d.fav) { favoriDegis(d.fav); ciz(); if (favoriAcik) favoriCiz(); }
 		// Panel (2026-11-21): görev başlat, Şefliğe aday ol
 		else if (d.p802 && m8()) {
-			const [s, c] = d.p802.split("|"), pb = panelBilgi(), g = pb.M8.olayBul(s), du = dur();
-			if (g) onay802(g[2], `${g[5 + +c]}. ${olayAlt(pb.M8, +c, du || {}, pb.uz)}. Sonuç ${pb.M8.dakikaYaz(g[4])} sonra Panel'e gelir.`,
-				"Başla", !du || !window.miniakentPanelEnerji, () => window.m802PanelBasla(s, +c, du ? du.enerji : 0, du ? du.huzur : 0, pb.uz));
+			const [s, c] = d.p802.split("|"), pb = panelBilgi(), g = pb.M8.gorevBul(s), y = pb.M8.YOL[+c], du = dur();
+			if (g && y) onay802(g[2], `${g[4 + +c]}. ${y[1] >= 60 ? y[1] / 60 + " saat" : y[1] + " dakika"} sürer, enerjin ${y[2]} düşer. Sonuç süre bitince Panel'e gelir.`,
+				"Başla", !du || !window.miniakentPanelEnerji, () => window.m802PanelBasla(s, +c, du ? du.enerji : 0, pb.uz));
+		}
+		else if (d.p802sef && m8()) {
+			const pb = panelBilgi();
+			onay802("Şefliğe aday ol", `Değerlendirme gün dönümünde (12:00). Aynı iş yerinde beğenisi en yüksek aday Şef olur; şimdiki beğenin ${pb.bg}.`
+				+ (pb.mr ? ` Şefin saatlik ücreti ${papel(pb.M8.sefUcret(pb.mr[0]))}.` : ""), "Aday ol", !pb.yk, () => window.m802SefAday(pb.yk, pb.bg));
 		}
 	});
 	function onay(tur, id) {
@@ -4818,7 +4214,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		</script>
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"mainPack":"test/index-test-v202612302116.pck","fileSizes":{"test/index-test-v202612302116.pck":16268120,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"mainPack":"test/index-test-v202612312216.pck","fileSizes":{"test/index-test-v202612312216.pck":13513316,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
