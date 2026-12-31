@@ -954,8 +954,8 @@ try {
 					// 4) Panel: süresi dolan görevin sonucu (bir kez yazılır; kural: bitiş anından sonra)
 					for (const [id, o] of Object.entries(v.panel || {}))
 						if (o && !o.r && +o.bit <= now - 2000 && oran) {
-							const h = M8.olaySonuc(id, o), ek = M8.kariyerEk(ki, oran, M8.kariyer(v.panel, v.uzm[K], now).s), y = { [P + "panel/" + K + "/" + id + "/r"]: { ok: h.ok, bg: h.bg, p: h.p } };
-							if (ek) y[P + "gider/" + K + "/k" + id] = { n: -ek, ne: "kariyer", t: serverTimestamp() };   // maaş eki
+							const h = M8.olaySonuc(id, o), ek = M8.kariyerEk(ki, oran, M8.kariyer(v.panel, v.uzm[K], now).s) + (h.ok ? M8.olayOdul(o.s, +o.c, M8.aylikMaas(ki, oran)) : 0), y = { [P + "panel/" + K + "/" + id + "/r"]: { ok: h.ok, bg: h.bg, p: h.p } };
+							if (ek) y[P + "gider/" + K + "/k" + id] = { n: -ek, ne: "kariyer", t: serverTimestamp() };   // maaş eki + ödül
 							await update(ref(db), y);
 						}
 				} catch (e) { console.warn("802", e); }
@@ -2497,6 +2497,7 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 	// son rakamı doğru cevaptır. oyun_kurallari.gd gorev_dosya/olaylar/olay_sonuc ile AYNI: biri değişirse öteki de.
 	const KAR_GOREV = 1796968800000;   // kartopu görevleri bu andan sonra (Bayrak.KAR_TAM); deniz görevleri öncesinde. Karın bitiş tarihi gelince burası da değişir.
 	const ZEKA = [5, -2, 5];           // doğru, yanlış, enerji
+	const ODUL = [1, 2, 4], ODUL_ZEKA = 1;   // başarılı görevin para ödülü: aylık maaşın %'si (düşük, orta, yüksek risk; kullanıcı, 2026-12-31)
 	// deneme sayfası üst klasörü taban alır; kendi klasörünü window.miniakentGorevYol ile verir
 	const gorevD = {}, mesNo = Object.fromEntries(Object.keys(M).map((m, i) => [m, i]));
 	function gorevDosya(ad) {   // dosya gelene kadar null; gelince ekran yenilenir (m802Surum)
@@ -2542,9 +2543,11 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 		return [ilk, sec(h[tur].length ? h[tur] : h.g, "iki|")];
 	}
 	const olayEnerji = (id, c) => id[0] === "z" ? ZEKA[2] : RISK[c][2];
-	// seçeneğin altındaki satır
-	const olayAlt = (id, c, e, hz, u) => id[0] === "z" ? `Kariyer puanı doğruysa +${ZEKA[0]}, yanlışsa −${-ZEKA[1]} · Enerji −${ZEKA[2]}`
-		: `${RISK[c][0]} · Başarı şansın %${100 - olayRisk(c, e, hz, u)} · Kariyer puanı +${RISK[c][3]} / −${-RISK[c][4]} · Enerji −${RISK[c][2]}`;
+	const olayOdul = (id, c, aylik) => Math.floor(aylik * (id[0] === "z" ? ODUL_ZEKA : ODUL[c]) / 100 + 0.5);   // başarılı görevin para ödülü
+	const odulYaz = (id, c, aylik) => `Ödül ${String(olayOdul(id, c, aylik)).replace(/\B(?=(\d{3})+$)/g, ".")} papel`;
+	// seçeneğin altındaki satır; aylik: 1 aylık maaş (aylikMaas)
+	const olayAlt = (id, c, e, hz, u, aylik) => id[0] === "z" ? `${odulYaz(id, c, aylik)} · Kariyer puanı doğruysa +${ZEKA[0]}, yanlışsa −${-ZEKA[1]} · Enerji −${ZEKA[2]}`
+		: `${RISK[c][0]} · Başarı şansın %${100 - olayRisk(c, e, hz, u)} · ${odulYaz(id, c, aylik)} · Kariyer puanı +${RISK[c][3]} / −${-RISK[c][4]} · Enerji −${RISK[c][2]}`;
 	function olayYazi(o, now) {   // sonuç kartının yazısı
 		const g = olayBul(o.s), c = Math.max(0, Math.min(2, +o.c || 0)), ok = !!o.r.ok, e = (g && g[8]) || {};
 		if (!g) return "";
@@ -2606,7 +2609,7 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 	// "Hemen Al" haber gününden çıkıştan sonraki 3. güne kadar kapalı
 	const hemenKapali = (r, k, uzm, simdi) => !!cikis(r, k, uzm, simdi) || bedelsiz(r, simdi);
 	return { zam, oyunYili, isUcret, ilanUcret, kursUcret, KAZA, KAZA_ALAN, ALAN, M, UCRET, AY0, GUN, ILK, KADRO, BEDEL, IADESIZ, SEVIYE, TUR, KURS, gunNo, gunAnah, ilanlar, kura, giderler, ILAN2, KILIT, GUNLUK_BASVURU, ilanlar2, ilanBedel, ilanAylik, ilanDurum, ilanSart, ilanBasvurulari, ilanKazanilan, isYaz, koltuklar, koltukUygun, isBilgi, ilanBul, ilanAd, ilBedel, gorevBitti, seviye,
-		OLAY, RISK, OLAY_GUNLUK, olayBul, olaylar, olayRisk, olaySonuc, olayNeden, olayEnerji, olayAlt, olayYazi, gorevD, dakikaYaz, KARIYER, KARIYER_BOS, kariyer, kariyerEk, cikis, tazminat, cikisYaz, bedelsiz, hemenKapali };
+		OLAY, RISK, OLAY_GUNLUK, olayBul, olaylar, olayRisk, olaySonuc, olayNeden, olayEnerji, olayOdul, olayAlt, olayYazi, gorevD, dakikaYaz, KARIYER, KARIYER_BOS, kariyer, aylikMaas, kariyerEk, cikis, tazminat, cikisYaz, bedelsiz, hemenKapali };
 })();
 		</script>
 		<script>
@@ -3551,15 +3554,16 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		if (!v) return null;
 		const K = v.K, benim = v.is[K] && !v.is[K].c ? v.is[K] : null, mr = benim ? M8.isBilgi(benim) : M8.M[(bilgi && bilgi.meslek) || ""];
 		const uzG = benim && mr ? Object.keys((v.uzm[K] || {})["a" + mr[1]] || {}).length : 0;
-		return { v, M8, K, benim, mr, alan: mr ? mr[1] : -1, uz: Math.min(150, uzG) / 10, kp: M8.kariyer(v.panel, v.uzm[K], miniakentSimdi()) };
+		const e = bilgi && bilgi.ekonomi, oran = (e ? 1 + (e.kidem + e.ustalik) / 100 : 1) * M8.zam(miniakentSimdi());
+		return { v, M8, K, benim, mr, oran, aylik: M8.aylikMaas(benim, oran), alan: mr ? mr[1] : -1, uz: Math.min(150, uzG) / 10, kp: M8.kariyer(v.panel, v.uzm[K], miniakentSimdi()) };
 	}
 	function panel802() {
 		const pb = panelBilgi(), d = dur();
 		if (!pb) return `<p class="bilgi">Yükleniyor…</p>`;
 		if (!d) return DURUM_YOK;
-		const { v, M8, K, benim, alan, kp } = pb, now = miniakentSimdi(), n = M8.gunNo(now);
+		const { v, M8, K, benim, alan, kp, oran } = pb, now = miniakentSimdi(), n = M8.gunNo(now);
 		const ol = Object.entries(v.panel || {}).map(([id, o]) => Object.assign({ id }, o)).filter((o) => o && o.b).sort((a, b) => b.b - a.b);
-		const e = bilgi && bilgi.ekonomi, oran = (e ? 1 + (e.kidem + e.ustalik) / 100 : 1) * M8.zam(now), sonra = M8.KARIYER[kp.s + 1], bugun = ol.filter((o) => M8.gunNo(o.b) === n).length;
+		const sonra = M8.KARIYER[kp.s + 1], bugun = ol.filter((o) => M8.gunNo(o.b) === n).length;
 		const ck = M8.cikis(benim, K, v.uzm[K], now), son = v.is[K];
 		let h = ck && now < ck.t ? `<div class="kutu"><b>Şirketin küçülüyor</b><p class="bilgi">İşin ${sure(ck.t - now)} sonra bitiyor. ${papel(M8.tazminat(benim, ck.t, oran))} tazminat alacaksın. Şimdiden yeni ilanlara başvurabilirsin.</p></div>`
 			: son && son.c === 1 ? `<div class="kutu"><b>İşten çıkarıldın</b><p class="bilgi">Şirketin küçüldü, işin bitti. Tazminatın yattı. Yeni ilanlara başvurabilirsin.${M8.bedelsiz(son, now) ? " İlk 3 gün başvuru ücretsiz." : ""}</p></div>` : "";
@@ -3579,7 +3583,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 			else if (bugun >= M8.OLAY_GUNLUK) h += `<p class="bilgi">Bugünkü görev hakkın bitti. Yeni görevler 12:00'de.</p>`;
 			else for (const g of M8.olaylar(alan, benim.m || "", ol, K, now) || [])
 				h += `<div class="kutu"><b>${esc(g[2])}</b><p class="bilgi">${esc(g[3])} Süre: ${M8.dakikaYaz(g[4])}.</p>${M8.RISK.map((y, c) => `<button class="git" data-p802="${g[0]}|${c}"><b>${esc(g[5 + c])}</b>
-					<span>${M8.olayAlt(g[0], c, d.enerji || 0, d.huzur || 0, pb.uz)}</span></button>`).join("")}</div>`;
+					<span>${M8.olayAlt(g[0], c, d.enerji || 0, d.huzur || 0, pb.uz, pb.aylik)}</span></button>`).join("")}</div>`;
 		}
 		// sonuçlar: gerekçesiyle
 		const biten = ol.filter((o) => o.r).slice(0, 5);
@@ -4629,7 +4633,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		// Panel (2026-11-21): görev başlat, Şefliğe aday ol
 		else if (d.p802 && m8()) {
 			const [s, c] = d.p802.split("|"), pb = panelBilgi(), g = pb.M8.olayBul(s), du = dur();
-			if (g) onay802(g[2], `${g[5 + +c]}. ${pb.M8.olayAlt(s, +c, (du && du.enerji) || 0, (du && du.huzur) || 0, pb.uz)}. Sonuç ${pb.M8.dakikaYaz(g[4])} sonra Panel'e gelir.`,
+			if (g) onay802(g[2], `${g[5 + +c]}. ${pb.M8.olayAlt(s, +c, (du && du.enerji) || 0, (du && du.huzur) || 0, pb.uz, pb.aylik)}. Sonuç ${pb.M8.dakikaYaz(g[4])} sonra Panel'e gelir.`,
 				"Başla", !du || !window.miniakentPanelEnerji, () => window.m802PanelBasla(s, +c, du ? du.enerji : 0, du ? du.huzur : 0, pb.uz));
 		}
 	});
@@ -5016,7 +5020,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		</script>
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","mainPack":"test803/index-803-v202612310420.pck","experimentalVK":false,"fileSizes":{"test803/index-803-v202612310420.pck":16481608,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","mainPack":"test803/index-803-v202701010022.pck","experimentalVK":false,"fileSizes":{"test803/index-803-v202701010022.pck":13695244,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
