@@ -896,8 +896,13 @@ try {
 			window.m802DefterAl = () => { const j = Object.keys(defterYeni).length ? JSON.stringify(defterYeni) : ""; defterYeni = {}; return j; };
 			window.m802Ben = () => {
 				const r = v.is[K] || null, bugun = M8.gunAnah(miniakentSimdi());
-				const ekip = r && r.rb ? Object.entries(v.is).filter(([k, x]) => k !== K && x && x.y === r.y && !x.c).map(([k, x]) => [k, x.m || "", Object.values(v.uzm[k] || {}).some((a) => a && a[bugun])]) : [];
-				return JSON.stringify({ k: K, hazir: gelen.size >= YUK && defterVar && ozetVar, gider: v.gider[K] || {}, is: r, yet: v.yet, uzm: v.uzm[K] || {}, ekip: ekip, ozet: ozet });
+				const ekip = r && r.rb ? Object.entries(v.is).filter(([k, x]) => k !== K && x && M8.yerKok(x.y) === M8.yerKok(r.y) && !x.c).map(([k, x]) => [k, x.m || "", Object.values(v.uzm[k] || {}).some((a) => a && a[bugun])]) : [];
+				// başvurularım (son 9 gün; kura sonucu bildirimi için o ilanların bütün başvuranlarıyla)
+				const basv = {}, n9 = M8.gunNo(miniakentSimdi()) - 9;
+				for (const [gn, gb] of Object.entries(v.basvuru)) if (+gn.slice(1) >= n9) for (const [ii, kl] of Object.entries(gb || {})) if (kl && kl[K]) (basv[gn] = basv[gn] || {})[ii] = kl;
+				const kadro = {};   // iş yeri|meslek -> çalışan oyuncu sayısı
+				for (const x of Object.values(v.is)) if (x) { const a = (x.y || "") + "|" + (x.m || ""); kadro[a] = (kadro[a] || 0) + 1; }
+				return JSON.stringify({ k: K, basv: basv, kadro: kadro, hazir: gelen.size >= YUK && defterVar && ozetVar, gider: v.gider[K] || {}, is: r, yet: v.yet, uzm: v.uzm[K] || {}, ekip: ekip, ozet: ozet });
 			};
 			const zamanli = (x) => x && x[".sv"] ? serverTimestamp() : x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).map(([a, b]) => [a, zamanli(b)])) : x;
 			window.m802Yaz = (j) => update(ref(db), Object.fromEntries(Object.entries(JSON.parse(j)).map(([y, x]) => [P + y, zamanli(x)]))).catch((e) => console.warn("varlik", e));
@@ -957,6 +962,8 @@ try {
 							const h = M8.olaySonuc(id, o), ek = M8.kariyerEk(ki, oran, M8.kariyer(v.panel, v.uzm[K], now).s) + (h.ok ? M8.olayOdul(o.s, +o.c, M8.aylikMaas(ki, oran)) : 0), y = { [P + "panel/" + K + "/" + id + "/r"]: { ok: h.ok, bg: h.bg, p: h.p } };
 							if (ek) y[P + "gider/" + K + "/k" + id] = { n: -ek, ne: "kariyer", t: serverTimestamp() };   // maaş eki + ödül
 							await update(ref(db), y);
+							if (h.ok && o.s[0] === "a" && +o.c >= 1 && o.a)   // işini devralınan iş arkadaşına haber (yazısı: varlik_defter.gd ARK)
+								await set(ref(db, P + "defter/ark_" + id), { k: K, ne: "ark", y: anahtar(o.a), g: o.s, t: serverTimestamp() }).catch((e) => console.warn("ark", e));
 						}
 				} catch (e) { console.warn("802", e); }
 				isleniyor = false;
@@ -972,12 +979,12 @@ try {
 				if (Object.values(v.panel || {}).some((o) => o && !o.r && +o.bit <= miniakentSimdi() - 2000)) isle();
 			}, 5000);
 			// Panel görevi: e = başlarken enerji (sayfada −50..+50), u = alan uzmanlığı (%); enerji oyunda düşülür (durum.gd)
-			window.m802PanelBasla = (s, c, e, hz, u) => {
+			window.m802PanelBasla = (s, c, e, hz, u, ad) => {   // ad: görevde adı geçen kişi
 				const y = M8.RISK[c], g = M8.olayBul(s);
 				if (!y || !g) return Promise.resolve();
 				const id = push(ref(db, P + "panel/" + K)).key;
 				return set(ref(db, P + "panel/" + K + "/" + id), { s: s, c: c, b: serverTimestamp(), bit: miniakentSimdi() + g[4] * 60000, h: Math.max(-50, Math.min(50, Math.round(hz || 0))),
-					e: Math.max(-50, Math.min(50, Math.round(e || 0))), u: Math.max(0, Math.min(15, +u || 0)) })
+					e: Math.max(-50, Math.min(50, Math.round(e || 0))), u: Math.max(0, Math.min(15, +u || 0)), a: ad || null })
 					.then(() => { if (window.miniakentPanelEnerji) window.miniakentPanelEnerji(M8.olayEnerji(s, c)); })
 					.catch((x) => console.warn("panel", x));
 			};
@@ -2492,7 +2499,7 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 	// [ad, temel başarısızlık riski %, enerji, başarıda puan, başarısızlıkta puan]
 	const RISK = [["Düşük risk", 33, 5, 3, -1], ["Orta risk", 50, 10, 5, -2], ["Yüksek risk", 66, 15, 11, -3]], OLAY_GUNLUK = 3;
 	// Görev dosyaları (kullanıcı, 2026-12-31): gorev/<meslek no>.json mesleğin 50 görevi (no: M sırası; yeni meslek SONA eklenir),
-	// gorev/ortak.json genel (g), etkinlik (e), zekâ (z) ve sıralı (d) görevler. Kaynak: Gorev_Metinleri\_derle.py. Biçim OLAY gibi,
+	// gorev/ortak.json genel (g), etkinlik (e), zekâ (z), sıralı (d), yönetici (y) ve iş arkadaşı (a) görevleri. Kaynak: Gorev_Metinleri\_derle.py. Biçim OLAY gibi,
 	// sonda ek: {k koşul, m meslekler, s sonuç yazıları, n seçime göre ertesi günkü görev, z zekâ açıklaması}. Kimliği z ile başlayanın
 	// son rakamı doğru cevaptır. oyun_kurallari.gd gorev_dosya/olaylar/olay_sonuc ile AYNI: biri değişirse öteki de.
 	const KAR_GOREV = 1796968800000;   // kartopu görevleri bu andan sonra (Bayrak.KAR_TAM); deniz görevleri öncesinde. Karın bitiş tarihi gelince burası da değişir.
@@ -2512,7 +2519,9 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 	const olayBul = (id) => ((id[0] === "o" ? OLAY : gorevDosya(id[0] === "m" ? id.slice(1).split("_")[0] : "ortak")) || []).find((g) => g[0] === id);
 	// Paneldeki iki görev (dosyalar gelmediyse null). ol: panel kayıtları {s, c, b}. İlki sıralı görevin devamı (önceki gün başlamışsa),
 	// yoksa mesleğin görevi; ikincisi çoğunlukla genel, arada zekâ sorusu, etkinlik ya da sıralı görevin ilk adımı. En az görülenler önce.
-	function olaylar(alan, meslek, ol, k, now) {
+	// ek (kullanıcı, 2027-01-01): {rb yönetici basamağı, sakin iş yerindeki sakinler, yok/var iş arkadaşı oyuncular (isArkadaslari)}.
+	// Yöneticinin ilk görevi ekibiyle ilgilidir (y); iş arkadaşı olanın ikinci görevi arada onunla ilgili olur (a). Adı geçen kişi [9]'dadır.
+	function olaylar(alan, meslek, ol, k, now, is = {}) {
 		const ortak = gorevDosya("ortak"), mes = meslek in mesNo ? gorevDosya(mesNo[meslek]) : [];
 		if (!ortak || !mes) return null;
 		const n = gunNo(now), say = {}, ek = (g) => (g && g[8]) || {};
@@ -2524,10 +2533,12 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 		}
 		const t = k + "|" + n + "|" + bugun;
 		const uygun = (g) => (g[1] === -1 || g[1] === alan) && (!ek(g).m || ek(g).m.includes(meslek)) && (!ek(g).k || (ek(g).k === "kar") === (now >= KAR_GOREV));
-		const h = { g: OLAY.filter(uygun), e: [], z: [], d: [] };
+		const h = { g: OLAY.filter(uygun), e: [], z: [], d: [], y: [], a: [] };
 		for (const g of ortak) {
 			const id = g[0];
-			if (uygun(g) && (id[0] === "g" || id[0] === "e" || !say[id] && (id[0] === "z" || id.length === 2))) h[id[0]].push(g);   // zekâ ve sıralı görev bir kez
+			if (id[0] === "y") { if ((is.rb || 0) >= ek(g).r && (!g[3].includes("{s}") || (is.sakin || []).length)) h.y.push(g); }
+			else if (id[0] === "a") { if ((is[ek(g).d] || []).length) h.a.push(g); }
+			else if (uygun(g) && (id[0] === "g" || id[0] === "e" || !say[id] && (id[0] === "z" || id.length === 2))) h[id[0]].push(g);   // zekâ ve sıralı görev bir kez
 		}
 		if (son) {
 			const g = olayBul(son.s);
@@ -2537,10 +2548,32 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 			}
 		}
 		const sec = (l, s) => { const enAz = Math.min(...l.map((g) => say[g[0]] || 0)); return karistir(l.filter((g) => (say[g[0]] || 0) === enAz), s + t)[0]; };
-		if (!ilk) ilk = sec(mes.length ? mes : h.g, "ilk|");
+		if (!ilk) ilk = sec(h.y.length ? h.y : mes.length ? mes : h.g, "ilk|");
 		h.g = h.g.filter((g) => g !== ilk);
-		const tur = "zzeeddgggg"[Math.floor(rastgele("tur|" + t)() * 10)];
-		return [ilk, sec(h[tur].length ? h[tur] : h.g, "iki|")];
+		const tur = "zzeeddaagg"[Math.floor(rastgele("tur|" + t)() * 10)];
+		return [ilk, sec(h[tur].length ? h[tur] : h.g, "iki|")].map((g) => {
+			const l = g[0][0] === "a" ? is[ek(g).d] || [] : g[3].includes("{s}") ? is.sakin : [];
+			return l.length ? olayDoldur(g, "@" + karistir(l, "kim|" + t)[0].replace(/,/g, ".")) : g;
+		});
+	}
+	function olayDoldur(g, ad) {   // adı geçen kişi görevin yazılarına konur
+		if (!g || !ad) return g;
+		const o = g.slice();
+		o[9] = ad;
+		for (const i of [3, 5, 6, 7]) o[i] = o[i].replaceAll("{a}", ad).replaceAll("{s}", ad);
+		return o;
+	}
+	const olayKayit = (o) => olayDoldur(olayBul(o.s), o.a || "");   // panel kaydının görevi
+	const yerKok = (y) => String(y || "").split(" · ")[0];   // "Miniakent Radyo · Miniakent Plaza 3, Kat 8" -> "Miniakent Radyo"
+	// Aynı iş yerindeki oyuncular, son 7 günde oyuna girenler: bugün gelmeyen (yok) ve gelen (var) anahtarlar
+	function isArkadaslari(dIs, dUzm, k, now) {
+		const o = { yok: [], var: [] }, r = dIs[k], yer = r && !r.c ? yerKok(r.y) : "";
+		if (yer) for (const [x, y] of Object.entries(dIs)) {
+			if (x === k || !y || y.c || yerKok(y.y) !== yer || !dUzm[x]) continue;
+			for (let g = 0; g < 7; g++) if (Object.values(dUzm[x]).some((a) => a && a[gunAnah(now - g * GUN)])) { o[g ? "yok" : "var"].push(x); break; }
+		}
+		o.yok.sort(); o.var.sort();
+		return o;
 	}
 	const olayEnerji = (id, c) => id[0] === "z" ? ZEKA[2] : RISK[c][2];
 	const olayOdul = (id, c, aylik) => Math.floor(aylik * (id[0] === "z" ? ODUL_ZEKA : ODUL[c]) / 100 + 0.5);   // başarılı görevin para ödülü
@@ -2549,7 +2582,7 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 	const olayAlt = (id, c, e, hz, u, aylik) => id[0] === "z" ? `${odulYaz(id, c, aylik)} · Kariyer puanı doğruysa +${ZEKA[0]}, yanlışsa −${-ZEKA[1]} · Enerji −${ZEKA[2]}`
 		: `${RISK[c][0]} · Başarı şansın %${100 - olayRisk(c, e, hz, u)} · ${odulYaz(id, c, aylik)} · Kariyer puanı +${RISK[c][3]} / −${-RISK[c][4]} · Enerji −${RISK[c][2]}`;
 	function olayYazi(o, now) {   // sonuç kartının yazısı
-		const g = olayBul(o.s), c = Math.max(0, Math.min(2, +o.c || 0)), ok = !!o.r.ok, e = (g && g[8]) || {};
+		const g = olayKayit(o), c = Math.max(0, Math.min(2, +o.c || 0)), ok = !!o.r.ok, e = (g && g[8]) || {};
 		if (!g) return "";
 		if (e.z) return ok ? `Cevabın doğru: ${g[5 + c]}. ${e.z}` : `Cevabın: ${g[5 + c]}. Doğrusu: ${g[5 + +g[0].slice(-1)]}. ${e.z}`;
 		return `${g[5 + c]}. ${e.s ? e.s[c][ok ? 0 : 1] : olayNeden(o, ok)} Başarı şansın %${100 - o.r.p} idi.` + (e.n && gunNo(o.b) === gunNo(now) ? " Bu işin devamı sıradaki 12:00'de gelir." : "");
@@ -2609,7 +2642,7 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 	// "Hemen Al" haber gününden çıkıştan sonraki 3. güne kadar kapalı
 	const hemenKapali = (r, k, uzm, simdi) => !!cikis(r, k, uzm, simdi) || bedelsiz(r, simdi);
 	return { zam, oyunYili, isUcret, ilanUcret, kursUcret, KAZA, KAZA_ALAN, ALAN, M, UCRET, AY0, GUN, ILK, KADRO, BEDEL, IADESIZ, SEVIYE, TUR, KURS, gunNo, gunAnah, ilanlar, kura, giderler, ILAN2, KILIT, GUNLUK_BASVURU, ilanlar2, ilanBedel, ilanAylik, ilanDurum, ilanSart, ilanBasvurulari, ilanKazanilan, isYaz, koltuklar, koltukUygun, isBilgi, ilanBul, ilanAd, ilBedel, gorevBitti, seviye,
-		OLAY, RISK, OLAY_GUNLUK, olayBul, olaylar, olayRisk, olaySonuc, olayNeden, olayEnerji, olayOdul, olayAlt, olayYazi, gorevD, dakikaYaz, KARIYER, KARIYER_BOS, kariyer, aylikMaas, kariyerEk, cikis, tazminat, cikisYaz, bedelsiz, hemenKapali };
+		OLAY, RISK, OLAY_GUNLUK, olayBul, olayDoldur, olayKayit, yerKok, isArkadaslari, olaylar, olayRisk, olaySonuc, olayNeden, olayEnerji, olayOdul, olayAlt, olayYazi, gorevD, dakikaYaz, KARIYER, KARIYER_BOS, kariyer, aylikMaas, kariyerEk, cikis, tazminat, cikisYaz, bedelsiz, hemenKapali };
 })();
 		</script>
 		<script>
@@ -2831,6 +2864,11 @@ body.mk-foto #mk-cerez, body.mk-foto #kontrol, body.mk-foto #yk-ilk, body.mk-fot
 #mkb .sekmeler button { flex: 1; padding: 7px 4px; border-radius: 10px; border: 2px solid var(--kenar); background: transparent; font-weight: 800; font-size: 11px; }
 #mkb .sekmeler.sar { flex-wrap: wrap; }
 #mkb .sekmeler.sar button { flex: 1 1 auto; padding: 7px 8px; }
+#mkb .haber-k { display: flex; gap: 10px; align-items: center; padding: 8px; border: 2px solid var(--kenar); border-radius: 10px; background: var(--krem2); color: var(--yazi); text-decoration: none; }
+#mkb .haber-k img { width: 50px; height: 88px; object-fit: cover; border-radius: 6px; flex: none; }
+#mkb .haber-k span { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+#mkb .haber-k small { font-size: 10px; font-weight: 700; color: var(--soluk); }
+#mkb .haber-k b { font-size: 12px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 #mkb .vrl-d { display: flex; flex-wrap: wrap; gap: 8px; }
 #mkb .vrl-d button { flex: 1 1 40%; padding: 9px 10px; border-radius: 12px; border: 2px solid var(--kenar); background: transparent; font-weight: 800; font-size: 11.5px; }
 #mkb .vrl-d button:first-child { background: var(--yazi); color: var(--krem2); }
@@ -3572,7 +3610,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		// süren görev ya da yeni görevler
 		const aktif = ol.find((o) => !o.r);
 		if (aktif) {
-			const g = M8.olayBul(aktif.s), kalan = +aktif.bit - now;
+			const g = M8.olayKayit(aktif), kalan = +aktif.bit - now;
 			h += `<div class="bolum">Süren görev</div><div class="kutu"><b>${esc(g ? g[2] : "Görev")}</b><p class="bilgi">${esc(g ? g[5 + aktif.c] : "")}</p>
 				<div class="satir"><span>${kalan > 0 ? "Sonuca kalan" : "Sonuç hesaplanıyor…"}</span><b ${kalan > 0 ? `data-p802bit="${aktif.bit}"` : ""}>${kalan > 0 ? kalanYaz(kalan) : ""}</b></div>
 				${ada(1 - Math.max(0, kalan) / ((g ? g[4] : 60) * 60000))}<span class="kucuk">Sayfayı kapatabilirsin; süre gerçek zamanla işler.</span></div>`;
@@ -3581,8 +3619,8 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 			if (benim) h += `<p class="bilgi">Bugün ${bugun} / ${M8.OLAY_GUNLUK} görev · sonuç süre bitince gelir</p>`;
 			if (!benim) h += `<p class="bilgi">Görevler bir işe girince açılır. İlanlar sayfasından başvurabilirsin.</p>`;
 			else if (bugun >= M8.OLAY_GUNLUK) h += `<p class="bilgi">Bugünkü görev hakkın bitti. Yeni görevler 12:00'de.</p>`;
-			else for (const g of M8.olaylar(alan, benim.m || "", ol, K, now) || [])
-				h += `<div class="kutu"><b>${esc(g[2])}</b><p class="bilgi">${esc(g[3])} Süre: ${M8.dakikaYaz(g[4])}.</p>${M8.RISK.map((y, c) => `<button class="git" data-p802="${g[0]}|${c}"><b>${esc(g[5 + c])}</b>
+			else for (const g of M8.olaylar(alan, benim.m || "", ol, K, now, Object.assign({ rb: benim.rb || 0, sakin: window.miniakentEkipSakin || [] }, M8.isArkadaslari(v.is, v.uzm, K, now))) || [])
+				h += `<div class="kutu"><b>${esc(g[2])}</b><p class="bilgi">${esc(g[3])} Süre: ${M8.dakikaYaz(g[4])}.</p>${M8.RISK.map((y, c) => `<button class="git" data-p802="${g[0]}|${c}|${esc(g[9] || "")}"><b>${esc(g[5 + c])}</b>
 					<span>${M8.olayAlt(g[0], c, d.enerji || 0, d.huzur || 0, pb.uz, pb.aylik)}</span></button>`).join("")}</div>`;
 		}
 		// sonuçlar: gerekçesiyle
@@ -3590,7 +3628,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		if (biten.length) {
 			h += `<div class="bolum">Sonuçlar</div>`;
 			for (const o of biten) {
-				const g = M8.olayBul(o.s), ok = !!o.r.ok, bgd = +o.r.bg || 0, ek = (v.gider[K] || {})["k" + o.id];
+				const g = M8.olayKayit(o), ok = !!o.r.ok, bgd = +o.r.bg || 0, ek = (v.gider[K] || {})["k" + o.id];
 				h += `<div class="kutu"><div class="satir"><span>${esc(g ? g[2] : "")}</span><b>${ok ? "Başarılı" : "Başarısız"} · ${bgd >= 0 ? "+" : "−"}${Math.abs(bgd)} puan${ek ? ` · +${papel(-ek.n)}` : ""}</b></div>
 					<span class="kucuk">${esc(M8.olayYazi(o, now))}</span></div>`;
 			}
@@ -3603,12 +3641,24 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 	let vrlCizim = false, vrlSurum = -1;
 	const vrlVar = () => S8 && !U && !!m8() && typeof window.miniakentVarlikSayfa === "function";
 	const SEK = {
-		panel: [["is", "İş"], ["ozel", "Özel hayat"], ["yokken", "Sen yokken"]],
+		panel: [["is", "İş"], ["ozel", "Özel hayat"], ["yokken", "Sen yokken"], ["sehir", "Şehir"]],
 		ilan: [["is", "İş"], ["ev", "Ev"], ["mulk", "Mülk"], ["isletme", "İşletme"]],
 		finans: [["ozet", "Özet"], ["fazla", "Fazla mesai"], ["banka", "Banka"], ["hafta", "Bu hafta"]],
 		etkinlik: [["liste", "Etkinlikler"], ["program", "Günlük program"]] };
 	const SEK_UST = { panel: "ekip", ilan: "is_ust" };   // ilk sekmenin üstüne gelen kartlar
 	const sekSec = {};
+	// "Şehirde neler oldu" altındaki Instagram videoları (uygulamadaki Haberler listesi)
+	let haberler = null, haberAn = 0;
+	function haberCiz() {
+		if (Date.now() - haberAn > 300000) {
+			haberAn = Date.now();
+			fetch("https://miniakent-default-rtdb.europe-west1.firebasedatabase.app/haberler.json").then((r) => r.json())
+				.then((v) => { haberler = (v && v.liste) || []; if (sayfaAd === "panel" && sekSec.panel === "sehir") ciz(); }).catch((e) => console.warn("haberler", e));
+		}
+		const l = (haberler || []).filter((h) => h && /^https:\/\//.test(h.baglanti || ""));
+		return l.length ? `<div class="bolum">Videolar</div>` + l.map((h) => `<a class="haber-k" href="${esc(h.baglanti)}" target="_blank" rel="noopener">
+			${/^https:\/\//.test(h.kapak || "") ? `<img src="${esc(h.kapak)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}<span><small>${esc(h.tarih || "")}</small><b>${esc(h.baslik || "")}</b></span></a>`).join("") : "";
+	}
 	function vrlCiz(ad) {
 		if (!vrlVar()) return "";
 		vrlCizim = true;
@@ -3618,6 +3668,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 			if (x.p) return `<p class="bilgi">${esc(x.p)}</p>`;
 			if (x.sec) return `<div class="sekmeler sar">${x.sec.map((y) => `<button class="${y[2] ? "secili" : ""}" data-vrl="${esc(y[1])}">${esc(y[0])}</button>`).join("")}</div>`;
 			if (x.g) return `<input class="vrl-g" data-vrlg="${esc(x.g.id)}" placeholder="${esc(x.g.ip)}" maxlength="40" ${x.g.tur === "sayi" ? `inputmode="numeric"` : ""} autocomplete="off" value="${esc(vrlGiris[x.g.id] || "")}">`;
+			if (x.haber) return haberCiz();
 			const k = x.k;
 			if (!k) return "";
 			return `<div class="kutu">${k.bas ? `<b>${esc(k.bas)}</b>` : ""}${k.s.map((y) => `<div class="satir"><span>${esc(y[0])}</span><b>${esc(y[1])}</b></div>`).join("")}${k.ada != null ? ada(k.ada) : ""}
@@ -4632,9 +4683,9 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		else if (d.fav) { favoriDegis(d.fav); ciz(); if (favoriAcik) favoriCiz(); }
 		// Panel (2026-11-21): görev başlat, Şefliğe aday ol
 		else if (d.p802 && m8()) {
-			const [s, c] = d.p802.split("|"), pb = panelBilgi(), g = pb.M8.olayBul(s), du = dur();
+			const [s, c, ad] = d.p802.split("|"), pb = panelBilgi(), g = pb.M8.olayDoldur(pb.M8.olayBul(s), ad), du = dur();
 			if (g) onay802(g[2], `${g[5 + +c]}. ${pb.M8.olayAlt(s, +c, (du && du.enerji) || 0, (du && du.huzur) || 0, pb.uz, pb.aylik)}. Sonuç ${pb.M8.dakikaYaz(g[4])} sonra Panel'e gelir.`,
-				"Başla", !du || !window.miniakentPanelEnerji, () => window.m802PanelBasla(s, +c, du ? du.enerji : 0, du ? du.huzur : 0, pb.uz));
+				"Başla", !du || !window.miniakentPanelEnerji, () => window.m802PanelBasla(s, +c, du ? du.enerji : 0, du ? du.huzur : 0, pb.uz, ad));
 		}
 	});
 	function onay(tur, id) {
@@ -5020,7 +5071,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		</script>
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","mainPack":"test803/index-803-v202701010022.pck","experimentalVK":false,"fileSizes":{"test803/index-803-v202701010022.pck":13695244,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","mainPack":"test803/index-803-v202701010403.pck","experimentalVK":false,"fileSizes":{"test803/index-803-v202701010403.pck":13714288,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
