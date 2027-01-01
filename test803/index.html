@@ -871,9 +871,10 @@ try {
 			const M8 = window.M802, K = anahtar(karakter), P = V8;
 			// Panel (2026-11-21): panel/<k>/<id> {s görev, c yol, b başlangıç, bit bitiş (ms), e enerji, u uzmanlık %, r sonuç
 			// {ok, bg, p}}
-			const v = { is: {}, uzm: {}, basvuru: {}, gider: {}, kurs: null, yet: {}, panel: {}, favori: {} }, gelen = new Set();
-			const YUK = 8;   // dinlenen kayıt sayısı
+			const v = { is: {}, uzm: {}, basvuru: {}, gider: {}, kurs: null, yet: {}, panel: {}, talep: {}, favori: {} }, gelen = new Set();
+			const YUK = 9;   // dinlenen kayıt sayısı
 			const yay = () => {
+				M8.talepKur(v.talep, M8.gunNo(miniakentSimdi()));
 				const oyun = { is: {}, uzm: {}, gider: M8.giderler(v.basvuru, v.gider, M8.gunNo(miniakentSimdi()), v.is) };
 				const ucretAlan = (r) => { const m = M8.isBilgi(r); return m ? [M8.isUcret(r), m[1], m[0]] : r.c ? [72, -1, 0] : null; };   // c: işten çıkarıldı, temel ücret
 				for (const [k, r] of Object.entries(v.is)) {
@@ -902,7 +903,7 @@ try {
 				for (const [gn, gb] of Object.entries(v.basvuru)) if (+gn.slice(1) >= n9) for (const [ii, kl] of Object.entries(gb || {})) if (kl && kl[K]) (basv[gn] = basv[gn] || {})[ii] = kl;
 				const kadro = {};   // iş yeri|meslek -> çalışan oyuncu sayısı
 				for (const x of Object.values(v.is)) if (x) { const a = (x.y || "") + "|" + (x.m || ""); kadro[a] = (kadro[a] || 0) + 1; }
-				return JSON.stringify({ k: K, basv: basv, kadro: kadro, hazir: gelen.size >= YUK && defterVar && ozetVar, gider: v.gider[K] || {}, is: r, yet: v.yet, uzm: v.uzm[K] || {}, ekip: ekip, ozet: ozet });
+				return JSON.stringify({ k: K, basv: basv, kadro: kadro, hazir: gelen.size >= YUK && defterVar && ozetVar, gider: v.gider[K] || {}, is: r, yet: v.yet, uzm: v.uzm[K] || {}, ekip: ekip, ozet: ozet, talep: v.talep });
 			};
 			const zamanli = (x) => x && x[".sv"] ? serverTimestamp() : x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).map(([a, b]) => [a, zamanli(b)])) : x;
 			window.m802Yaz = (j) => update(ref(db), Object.fromEntries(Object.entries(JSON.parse(j)).map(([y, x]) => [P + y, zamanli(x)]))).catch((e) => console.warn("varlik", e));
@@ -956,6 +957,8 @@ try {
 						if (Object.keys(g).length >= M8.TUR[kr[2]][2]) await update(ref(db), { [P + "yet/" + K + "/" + ks.y]: true, [P + "kurs/" + K]: null });
 						else if (!(ks.g || {})[bugun]) await set(ref(db, P + "kurs/" + K + "/g/" + bugun), true);
 					}
+					// 3b) ilan talebi: bugünün ayrılan ilanlarını ilk giren cihaz bir kez yazar (kural ikinci yazımı reddeder)
+					if (M8.talepEksik(n)) await set(ref(db, P + "talep/g" + (n - 1) + "/l"), { t: serverTimestamp(), v: M8.talepListe(n, v.talep["g" + (n - 1)], v.is) }).catch(() => {});
 					// 4) Panel: süresi dolan görevin sonucu (bir kez yazılır; kural: bitiş anından sonra)
 					for (const [id, o] of Object.entries(v.panel || {}))
 						if (o && !o.r && +o.bit <= now - 2000 && oran) {
@@ -968,7 +971,7 @@ try {
 				} catch (e) { console.warn("802", e); }
 				isleniyor = false;
 			};
-			for (const [yol, ad] of [["is", "is"], ["uzm", "uzm"], ["basvuru", "basvuru"], ["gider", "gider"], ["kurs/" + K, "kurs"], ["yet/" + K, "yet"],
+			for (const [yol, ad] of [["is", "is"], ["uzm", "uzm"], ["basvuru", "basvuru"], ["talep", "talep"], ["gider", "gider"], ["kurs/" + K, "kurs"], ["yet/" + K, "yet"],
 				["panel/" + K, "panel"]])
 				onValue(ref(db, P + yol), (s) => { v[ad] = s.val() || (ad === "kurs" ? null : {}); gelen.add(ad); yay(); isle(); }, (e) => console.warn("802 " + ad, e));
 			// Kişisel veriler kullanıcının kendi klasöründe (kullanıcı, 2026-11-25): kullanici/<karakter>/…
@@ -991,6 +994,7 @@ try {
 			// Favoriler hesaba bağlı (kullanıcı, 2026-11-25): kullanici/<karakter>/favori/<ad> = true
 			window.m802FavoriYaz = (h, ekle) => set(ref(db, "kullanici/" + K + "/favori/" + anahtar(h)), ekle ? true : null).catch((x) => console.warn("favori", x));
 			window.m802Basvur = (i) => set(ref(db, P + "basvuru/g" + M8.gunNo(miniakentSimdi()) + "/i" + i + "/" + K), serverTimestamp());
+			window.m802TalepYaz = (m) => set(ref(db, P + "talep/g" + M8.gunNo(miniakentSimdi()) + "/" + K), Object.keys(M8.M).indexOf(m));
 			window.m802IlanBasvur = (n, key) => set(ref(db, P + "basvuru/g" + n + "/" + key + "/" + K), serverTimestamp());
 			window.m802HemenAl = (n, il) => update(ref(db), { [P + "basvuru/g" + n + "/i" + il.i + "/!al"]: { k: K, t: serverTimestamp() },
 				[P + "gider/" + K + "/h" + n + "_" + il.i]: { n: M8.ilanAylik(il, miniakentSimdi()), ne: "hemen al", t: serverTimestamp() },
@@ -1926,7 +1930,7 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 	// (biri Hemen Al ile kapanabilir), eşit kura. oyun_kurallari.gd ile AYNI hesap: biri değişirse öteki de değişir.
 	// basvuru/g<gün>/i<ilan>/<kişi> = an; "!al" = {k, t} Hemen Al. Günlük ilan sayısı (kullanıcı, 2026-12-29): ilk 10 gün 90–150, sonra 30–40.
 	const ILAN2 = 66, ILAN_ILK_GUN = 10, KILIT = 172800000, GUNLUK_BASVURU = 5, _il2 = {};
-	function ilanlar2(n) {
+	function ilanTemel(n) {
 		if (n < ILAN2) return [];
 		if (_il2[n]) return _il2[n];
 		const satir = [], torba = [];
@@ -1945,6 +1949,48 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 		}
 		return (_il2[n] = l);
 	}
+	// İLAN TALEBİ (kullanıcı, 2027-01-01): geçici işteki oyuncu günün ilk görevinden önce bir başlangıç mesleği seçer:
+	// talep/g<gün>/<kişi> = meslek no (M sırası). Ertesi gün talep bırakan her 4 kişi için 1 başlangıç ilanı ayrılır (yukarı
+	// yuvarlanır, en çok günün ilanlarının yarısı); toplam sayı değişmez. Ayrılanları o gün oyuna ilk giren cihaz bir kez yazar:
+	// talep/g<gün>/l = {t, v: "ilan no:iş yeri satırı,..."}; herkes aynı listeyi okur. Liste gelene kadar o günün ilanı gösterilmez.
+	// oyun_kurallari.gd ilanlar2/talep_kur/talep_liste ile AYNI: biri değişirse öteki de.
+	let talepler = {}, talepN = -1, _il2t = {};
+	function talepKur(t, simdiN) { talepler = t || {}; talepN = simdiN; _il2t = {}; }
+	const ilanSatir = Object.entries(IS_YERI).flatMap(([yer, x]) => x.split("|").map((c) => [yer, c.split(":")[0], +c.split(":")[1]]));   // [iş yeri, meslek, açık kadro]
+	const talepEksik = (n) => { const g = talepler["g" + (n - 1)]; return !!g && !g.l && Object.keys(g).length > 0; };   // dün talep var, n. günün listesi daha yazılmadı
+	function ilanlar2(n) {   // n. günün ilanları: ayrılanlar yerlerine konmuş hâliyle
+		const l = ilanTemel(n), x = (talepler["g" + (n - 1)] || {}).l, t0 = AY0 + n * GUN;
+		if (!l.length || (n >= talepN && talepEksik(n))) return [];
+		if (!x || !(x.t >= t0 && x.t < t0 + GUN)) return l;
+		if (_il2t[n]) return _il2t[n];
+		const o = l.slice();
+		for (const p of String(x.v || "").split(",").filter(Boolean)) {
+			const [i, s] = p.split(":").map(Number), y = ilanSatir[s];
+			if (i < o.length && y && baslangicMi(y[1]) && !baslangicMi(l[i].m)) o[i] = Object.assign({}, l[i], { yer: y[0], m: y[1], a: y[2] });
+		}
+		return (_il2t[n] = o);
+	}
+	function talepListe(n, talep, is) {   // n. gün için ayrılan başlangıç ilanları (talep: dünün seçimleri); "" ayrılan yok
+		const l = ilanTemel(n), ad = Object.keys(M), no = Object.fromEntries(ad.map((m, i) => [m, i])), pay = {}, dolu = {}, o = [];
+		let kisi = 0;
+		for (const [k, m] of Object.entries(talep || {})) if (k !== "l" && m < ad.length) { pay[m] = (pay[m] || 0) + 1; kisi++; }
+		const ay = Math.min(Math.ceil(kisi / 4), Math.floor(l.length / 2));
+		for (const r of Object.values(is)) if (r) { const a = (r.y || "") + "|" + (r.m || ""); dolu[a] = (dolu[a] || 0) + 1; }
+		for (const x of l) dolu[x.yer + "|" + x.m] = 1000000;   // bugün zaten ilanda
+		const aday = karistir(ilanSatir.map((y, s) => s).filter((s) => { const y = ilanSatir[s]; return baslangicMi(y[1]) && y[2] - (dolu[y[0] + "|" + y[1]] || 0) >= 2; }), "talep|" + n);
+		for (let i = 0; i < l.length && o.length < ay; i++) {
+			if (baslangicMi(l[i].m)) continue;
+			let en = -1;
+			for (const s of aday) if ((pay[no[ilanSatir[s][1]]] || 0) > (en < 0 ? 0 : pay[no[ilanSatir[en][1]]])) en = s;
+			if (en < 0) break;
+			aday.splice(aday.indexOf(en), 1);
+			pay[no[ilanSatir[en][1]]] -= 4;
+			o.push(i + ":" + en);
+		}
+		return o.join(",");
+	}
+	// oyuncunun talep edebileceği meslekler: şehirde kadrosu olan, şartını karşıladığı başlangıç meslekleri
+	const talepMeslekleri = (yet) => { const v = new Set(ilanSatir.map((y) => y[1])); return Object.keys(M).filter((m) => v.has(m) && baslangicMi(m) && !ilanSart(m, 0, yet || {})); };
 	const baslangicMi = (m) => M[m][3] === 0 && ["Yok", "Ehliyet"].includes(M[m][4]) && M[m][0] <= 3 && m !== "Liman Görevlisi";
 	const ilanBedel = (m) => baslangicMi(m) ? BEDEL : Math.floor(UCRET[M[m][0]] * 0.6 + 0.5) * 10;   // aylık brütün %5'i
 	// Şirketin maaşı (kullanıcı, 2026-12-17): grubun ücreti ile %15 fazlası arasında, sezon boyunca sabit; başlangıç işleri grubun
@@ -2497,14 +2543,14 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 		["o20", -1, "Geciken teslimat", "Beklenen teslimat gecikti, iş duruyor.", 60, "Gecikmeyi bildir, yeni saat ver", "Teslimatı yapanı ara, hızlandır", "Teslimatı kendin almaya git"],
 	];
 	// [ad, temel başarısızlık riski %, enerji, başarıda puan, başarısızlıkta puan]
-	const RISK = [["Düşük risk", 33, 5, 3, -1], ["Orta risk", 50, 10, 5, -2], ["Yüksek risk", 66, 15, 11, -3]], OLAY_GUNLUK = 3;
+	const RISK = [["Düşük risk", 33, 5, 3, -1], ["Orta risk", 50, 10, 6, -3], ["Yüksek risk", 66, 15, 9, -3]], OLAY_GUNLUK = 3;   // puanlar: kullanıcı, 2027-01-01
 	// Görev dosyaları (kullanıcı, 2026-12-31): gorev/<meslek no>.json mesleğin 50 görevi (no: M sırası; yeni meslek SONA eklenir),
 	// gorev/ortak.json genel (g), etkinlik (e), zekâ (z), sıralı (d), yönetici (y) ve iş arkadaşı (a) görevleri. Kaynak: Gorev_Metinleri\_derle.py. Biçim OLAY gibi,
 	// sonda ek: {k koşul, m meslekler, s sonuç yazıları, n seçime göre ertesi günkü görev, z zekâ açıklaması}. Kimliği z ile başlayanın
 	// son rakamı doğru cevaptır. oyun_kurallari.gd gorev_dosya/olaylar/olay_sonuc ile AYNI: biri değişirse öteki de.
 	const KAR_GOREV = 1796968800000;   // kartopu görevleri bu andan sonra (Bayrak.KAR_TAM); deniz görevleri öncesinde. Karın bitiş tarihi gelince burası da değişir.
 	const ZEKA = [5, -2, 5];           // doğru, yanlış, enerji
-	const ODUL = [1, 2, 4], ODUL_ZEKA = 1;   // başarılı görevin para ödülü: aylık maaşın %'si (düşük, orta, yüksek risk; kullanıcı, 2026-12-31)
+	const ODUL = [1.4, 2, 4], ODUL_ZEKA = 1;   // başarılı görevin para ödülü: aylık maaşın %'si (düşük, orta, yüksek risk; kullanıcı, 2027-01-01)
 	// deneme sayfası üst klasörü taban alır; kendi klasörünü window.miniakentGorevYol ile verir
 	const gorevD = {}, mesNo = Object.fromEntries(Object.keys(M).map((m, i) => [m, i]));
 	function gorevDosya(ad) {   // dosya gelene kadar null; gelince ekran yenilenir (m802Surum)
@@ -2618,7 +2664,7 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 		return { p, s };
 	}
 	// oran: kıdem ve uzmanlıkla maaş çarpanı
-	const aylikMaas = (r, oran) => { const m = isBilgi(r); return m ? isUcret(r) * 120 * oran : 0; };
+	const aylikMaas = (r, oran) => { const m = isBilgi(r); return (m ? isUcret(r) : 72) * 120 * oran; };   // geçici iş: temel ücret (kullanıcı, 2027-01-01)
 	const kariyerEk = (r, oran, s) => Math.floor(aylikMaas(r, oran) * KARIYER[s][1] / 300 + 0.5);   // bir görevin payı
 	// SÜRPRİZ İŞTEN ÇIKARILMA (kullanıcı, 2026-12-31): işe gireli 30 gün olanın her gerçek gün %1 ihtimali; 1 gün önceden haber verilir.
 	// Yönetici, son 3 gündür girmeyen ve son 60 günde çıkarılan muaf. Çıkan is kaydı: m "", c 1 (temel ücret, iş kilidi yok).
@@ -2641,7 +2687,7 @@ if (window.miniakentSezon1) window.M802 = (function () {   // 1. Sezon kapalıyk
 	const cikisYaz = (r, t) => Object.assign(isYaz(r, r.n, { m: "", i: -1, yer: "" }, t), { c: 1, d: 1 });
 	// "Hemen Al" haber gününden çıkıştan sonraki 3. güne kadar kapalı
 	const hemenKapali = (r, k, uzm, simdi) => !!cikis(r, k, uzm, simdi) || bedelsiz(r, simdi);
-	return { zam, oyunYili, isUcret, ilanUcret, kursUcret, KAZA, KAZA_ALAN, ALAN, M, UCRET, AY0, GUN, ILK, KADRO, BEDEL, IADESIZ, SEVIYE, TUR, KURS, gunNo, gunAnah, ilanlar, kura, giderler, ILAN2, KILIT, GUNLUK_BASVURU, ilanlar2, ilanBedel, ilanAylik, ilanDurum, ilanSart, ilanBasvurulari, ilanKazanilan, isYaz, koltuklar, koltukUygun, isBilgi, ilanBul, ilanAd, ilBedel, gorevBitti, seviye,
+	return { zam, oyunYili, isUcret, ilanUcret, kursUcret, KAZA, KAZA_ALAN, ALAN, M, UCRET, AY0, GUN, ILK, KADRO, BEDEL, IADESIZ, SEVIYE, TUR, KURS, gunNo, gunAnah, ilanlar, kura, giderler, ILAN2, KILIT, GUNLUK_BASVURU, ilanlar2, talepKur, talepEksik, talepListe, talepMeslekleri, ilanBedel, ilanAylik, ilanDurum, ilanSart, ilanBasvurulari, ilanKazanilan, isYaz, koltuklar, koltukUygun, isBilgi, ilanBul, ilanAd, ilBedel, gorevBitti, seviye,
 		OLAY, RISK, OLAY_GUNLUK, olayBul, olayDoldur, olayKayit, yerKok, isArkadaslari, olaylar, olayRisk, olaySonuc, olayNeden, olayEnerji, olayOdul, olayAlt, olayYazi, gorevD, dakikaYaz, KARIYER, KARIYER_BOS, kariyer, aylikMaas, kariyerEk, cikis, tazminat, cikisYaz, bedelsiz, hemenKapali };
 })();
 		</script>
@@ -3593,8 +3639,14 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		const K = v.K, benim = v.is[K] && !v.is[K].c ? v.is[K] : null, mr = benim ? M8.isBilgi(benim) : M8.M[(bilgi && bilgi.meslek) || ""];
 		const uzG = benim && mr ? Object.keys((v.uzm[K] || {})["a" + mr[1]] || {}).length : 0;
 		const e = bilgi && bilgi.ekonomi, oran = (e ? 1 + (e.kidem + e.ustalik) / 100 : 1) * M8.zam(miniakentSimdi());
-		return { v, M8, K, benim, mr, oran, aylik: M8.aylikMaas(benim, oran), alan: mr ? mr[1] : -1, uz: Math.min(150, uzG) / 10, kp: M8.kariyer(v.panel, v.uzm[K], miniakentSimdi()) };
+		return { v, M8, K, benim, mr, oran, aylik: M8.aylikMaas(benim, oran), alan: benim && mr ? mr[1] : -1, uz: Math.min(150, uzG) / 10, kp: M8.kariyer(v.panel, v.uzm[K], miniakentSimdi()) };
 	}
+	let talepAlan = -1;   // ilan talebi listesinde açık kariyer alanı
+	const talepAlanlari = (M8, yet) => {   // [[alan, meslekler]]
+		const o = new Map();
+		for (const m of M8.talepMeslekleri(yet)) { const a = M8.M[m][1]; if (!o.has(a)) o.set(a, []); o.get(a).push(m); }
+		return [...o].sort((x, y) => x[0] - y[0]);
+	};
 	function panel802() {
 		const pb = panelBilgi(), d = dur();
 		if (!pb) return `<p class="bilgi">Yükleniyor…</p>`;
@@ -3616,10 +3668,13 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 				${ada(1 - Math.max(0, kalan) / ((g ? g[4] : 60) * 60000))}<span class="kucuk">Sayfayı kapatabilirsin; süre gerçek zamanla işler.</span></div>`;
 		} else {
 			h += `<div class="bolum">Yeni görevler</div>`;
-			if (benim) h += `<p class="bilgi">Bugün ${bugun} / ${M8.OLAY_GUNLUK} görev · sonuç süre bitince gelir</p>`;
-			if (!benim) h += `<p class="bilgi">Görevler bir işe girince açılır. İlanlar sayfasından başvurabilirsin.</p>`;
-			else if (bugun >= M8.OLAY_GUNLUK) h += `<p class="bilgi">Bugünkü görev hakkın bitti. Yeni görevler 12:00'de.</p>`;
-			else for (const g of M8.olaylar(alan, benim.m || "", ol, K, now, Object.assign({ rb: benim.rb || 0, sakin: window.miniakentEkipSakin || [] }, M8.isArkadaslari(v.is, v.uzm, K, now))) || [])
+			const tn = (v.talep["g" + n] || {})[K];   // geçici iş: bugün talep ettiğim meslek
+			if (!benim && tn != null) h += `<div class="kutu"><div class="satir"><span>Yarının ilanları için seçimin</span><b>${esc(Object.keys(M8.M)[tn] || "")}</b></div></div>`;
+			h += `<p class="bilgi">Bugün ${bugun} / ${M8.OLAY_GUNLUK} görev · sonuç süre bitince gelir</p>`;
+			if (bugun >= M8.OLAY_GUNLUK) h += `<p class="bilgi">Bugünkü görev hakkın bitti. Yeni görevler 12:00'de.</p>`;
+			else if (!benim && tn == null) h += `<div class="kutu"><b>Hangi iş için ilan açılsın?</b><p class="bilgi">Seçimin yarının ilanlarını etkiler. İlan açılırsa ayrıca başvurman gerekir. Seçince bugünkü görevlerin açılır.</p>${
+				talepAlanlari(M8, v.yet).map(([al, l]) => `<button class="k-ac" data-talepalan="${al}"><span>${esc(M8.ALAN[al])} (${l.length})</span><span>${talepAlan === al ? "▴" : "▾"}</span></button>` + (talepAlan !== al ? "" : l.map((m) => `<button class="git" data-talep="${esc(m)}"><b>${esc(m)}</b><span>Saatlik ${papel(Math.round(M8.UCRET[M8.M[m][0]] * M8.zam(now)))}</span></button>`).join(""))).join("")}</div>`;
+			else for (const g of M8.olaylar(alan, benim ? benim.m || "" : "", ol, K, now, Object.assign({ rb: benim ? benim.rb || 0 : 0, sakin: window.miniakentEkipSakin || [] }, M8.isArkadaslari(v.is, v.uzm, K, now))) || [])
 				h += `<div class="kutu"><b>${esc(g[2])}</b><p class="bilgi">${esc(g[3])} Süre: ${M8.dakikaYaz(g[4])}.</p>${M8.RISK.map((y, c) => `<button class="git" data-p802="${g[0]}|${c}|${esc(g[9] || "")}"><b>${esc(g[5 + c])}</b>
 					<span>${M8.olayAlt(g[0], c, d.enerji || 0, d.huzur || 0, pb.uz, pb.aylik)}</span></button>`).join("")}</div>`;
 		}
@@ -4536,7 +4591,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		let sayi = ol.filter((o) => o.r && gor.indexOf(o.id) < 0).length;
 		if (!ol.some((o) => !o.r) && g.gun !== gn) {
 			const pb = panelBilgi(), bugun = ol.filter((o) => M8.gunNo(o.b) === gn).length;
-			if (pb && pb.benim && bugun < M8.OLAY_GUNLUK) sayi += 2;
+			if (pb && bugun < M8.OLAY_GUNLUK) sayi += 2;
 		}
 		return sayi;
 	}
@@ -4682,6 +4737,9 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		// Favoriler (kullanıcı, 2026-11-25): sakin kartından ekle/çıkar
 		else if (d.fav) { favoriDegis(d.fav); ciz(); if (favoriAcik) favoriCiz(); }
 		// Panel (2026-11-21): görev başlat, Şefliğe aday ol
+		else if (d.talepalan) { talepAlan = talepAlan === +d.talepalan ? -1 : +d.talepalan; ciz(); }
+		else if (d.talep && m8()) onay802(d.talep, "Yarının ilanları için bu mesleği seçiyorsun. Bugün değiştiremezsin.", "Seç", false,
+			() => window.m802TalepYaz(d.talep).catch((e) => { console.warn("talep", e); onay802("Olmadı", "Seçimin kaydedilemedi.", "Tamam", false, () => {}); }));
 		else if (d.p802 && m8()) {
 			const [s, c, ad] = d.p802.split("|"), pb = panelBilgi(), g = pb.M8.olayDoldur(pb.M8.olayBul(s), ad), du = dur();
 			if (g) onay802(g[2], `${g[5 + +c]}. ${pb.M8.olayAlt(s, +c, (du && du.enerji) || 0, (du && du.huzur) || 0, pb.uz, pb.aylik)}. Sonuç ${pb.M8.dakikaYaz(g[4])} sonra Panel'e gelir.`,
@@ -5071,7 +5129,7 @@ body.gece #mkb .ikili .hayir, body.gece #mkb .sekmeler button { border-color: va
 		</script>
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","mainPack":"test803/index-803-v202701010403.pck","experimentalVK":false,"fileSizes":{"test803/index-803-v202701010403.pck":13714288,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","mainPack":"test803/index-803-v202701012138.pck","experimentalVK":false,"fileSizes":{"test803/index-803-v202701012138.pck":13719184,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
